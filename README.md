@@ -20,6 +20,31 @@ This first implementation of the module provide functions to get the following t
 
 Included in this repository is a document detailing the protocol used here. It is based on multiple annotated PDF Chinese documents.
 
+## Topband protocol (develop branch)
+
+Reverse engineering of the vendor tool (BMS_TOOL V3.36, C#/.NET) showed that the BMS, made by
+Shenzhen Topband, speaks **two** protocols on the same RS485 (or CAN) link:
+
+- the Pylontech/YD1363 ASCII protocol, used by the vendor tool only for live values (42H), alarms (44H),
+  clock (4DH/4EH) and manufacturer info (51H);
+- a binary Topband protocol for everything else. **The vendor tool never uses 47H**, which explains
+  the inconsistent values returned by `get_system_parameters()`.
+
+Topband frame: `EF ADR CMD LEN DATA CHK_H CHK_L 16`, with `CHK = 0x10000 - sum(ADR..DATA)`.
+The response carries a status byte (00 = OK) before its data.
+
+New functions:
+
+- `get_parameters(pack)`: 128 protection and configuration registers (Topband 83H): cell and pack
+  over/under-voltage, over-current, temperature limits, balancing, heater, delays, configuration.
+  Values are converted to engineering units (mV, V, A, °C, s). Use this instead of `get_system_parameters()`.
+- `get_device_info(pack)`: BMS and pack serial numbers, manufacturers, manufacture date (Topband BDH).
+
+The register map (`TB_PARAMS`) comes from the vendor tool. A few delay scalings (`mul250`) still need
+confirmation on a real battery. Only read commands are implemented: nothing is ever written to the BMS.
+
+`test_topband.py` checks the frames against traffic captured from the vendor tool (no battery needed).
+
 ## MapleLeafBeaver usage and example
 
 Although it runs well, the module require some additional work with the logging function... I still need to understand the workings of loggers when used in classes... Still, logging works for errors but the line number where the error occured is wrong...

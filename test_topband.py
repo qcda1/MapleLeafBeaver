@@ -1,0 +1,49 @@
+# Offline tests of the Topband protocol functions, using frames captured
+# from the real BMS by the vendor tool (no battery needed). Run: python test_topband.py
+import sys, logging
+import os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import serial
+from MapleLeafBeaver import MapleLeafBeaver as M
+H=lambda s: bytes.fromhex(s)
+# 1) Requests must match the vendor tool byte for byte (from Debug/2024-05-28.txt)
+assert M.tb_frame(0,0x83,bytes([0,0xB5,0,1])) == H("EF 00 83 04 00 B5 00 01 FE C3 16")
+assert M.tb_frame(0,0xBD,bytes([0,0xFA,0,0x14])) == H("EF 00 BD 04 00 FA 00 14 FE 31 16")
+assert M.tb_frame(0,0xBD,bytes([1,0x12,0,0x20])) == H("EF 00 BD 04 01 12 00 20 FF 0C 16")
+assert M.tb_frame(0,0xBD,bytes([1,0xD4,0,0x14])) == H("EF 00 BD 04 01 D4 00 14 FE 56 16")
+print("requests identical to vendor tool: OK")
+# 2) Responses captured from the real BMS
+log=logging.getLogger("t")
+R={"83:181":H("EF 00 83 04 00 02 00 FF FE 78 16"),
+   "BD:274":H("EF 00 BD 22 00 20 4D 57 54 32 30 32 32 31 31 31 38 30 36 32 32 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 FB AE 16"),
+   "BD:250":H("EF 00 BD 16 00 14 46 30 30 30 30 30 30 30 30 30 30 30 30 30 31 32 33 34 00 00 FB 99 16"),
+   "BD:468":H("EF 00 BD 16 00 14 42 4D 53 34 35 30 30 30 39 39 32 32 30 30 30 30 53 5A 54 42 FA 65 16")}
+class Fake:
+    def __init__(s,*a,**k): s.buf=b""
+    def __enter__(s): return s
+    def __exit__(s,*a): pass
+    def reset_input_buffer(s): pass
+    def reset_output_buffer(s): pass
+    def write(s,f):
+        reg=f[4]*256+f[5]; key=f"{f[2]:02X}:{reg}"
+        s.buf=R.get(key,b"")
+        if not s.buf:  # synthesize a valid answer: count registers, value = register number
+            n=f[6]*256+f[7]
+            if f[2]==0x83: data=bytes([0,n*2])+b"".join((reg+i).to_bytes(2,'big') for i in range(n))
+            else: data=bytes([0,n])+b"X"*n
+            fr=bytes([0xEF,f[1],f[2],len(data)])+data; c=M.tb_checksum(fr); s.buf=fr+bytes([c>>8,c&255,0x16])
+    def read(s,n): r,s.buf=s.buf[:n],s.buf[n:]; return r
+serial.serial_for_url=Fake
+p=M("fake",9600)
+assert p.tb_read_registers(0,181,1)==[0x00FF]
+info=p.get_device_info("00"); print(info)
+assert info["PackSerialNumber"]=="MWT20221118 0622".replace(" ","") or info["PackSerialNumber"].startswith("MWT2022111806")
+assert info["BmsManufacturer"]=="BMS450009922 0000SZTB".replace(" ","")
+par=p.get_parameters("00")
+print({k:par[k] for k in list(par)[:6]}, "... NtcConfigSensorMask:", par["NtcConfigSensorMask"], " CellChargeUnderTemperatureAlarm:", par["CellChargeUnderTemperatureAlarm"])
+import itertools
+for r,(k,u,d) in M.TB_PARAMS.items(): assert par[k]==M.tb_convert(r,d),(r,k)
+assert len(par)==130; print("128 registers mapped correctly")
+# 3) Corrupted checksum is rejected
+bad=bytearray(R["83:181"]); bad[-2]^=1
+assert M.tb_decode(bytes(bad),0,0x83,log) is None
+print("ALL TESTS PASSED")
