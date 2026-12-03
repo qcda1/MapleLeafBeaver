@@ -87,7 +87,9 @@ class MapleLeafBeaver:
     # Parameter registers read with TB_GET_PARAM.
     # register: (key, unit, decoding)
     # decoding: raw = value as is, div100 = raw / 100, div2 = raw / 2, div4 = raw / 4,
-    #           dK = deci-Kelvin to Celsius (raw - 2731) / 10, mul250 = raw * 250 (to be confirmed)
+    #           dK = deci-Kelvin to Celsius (raw - 2731) / 10, mul250 = raw * 250 (milliseconds),
+    #           hex = bit mask shown as "0x39F5", bytes = two 8 bit values "24-08" (date/time parts)
+    # A value of 0xFFFF on a register with a unit means "not set" and is returned as None.
     TB_PARAMS = {
         0: ("BatteryEqualizationBoostChargeVoltage", "mV", "raw"),
         1: ("BatteryFloatChargeVoltage", "mV", "raw"),
@@ -120,7 +122,7 @@ class MapleLeafBeaver:
         29: ("DischargeOvercurrentProtection1", "A", "div100"),
         31: ("DischargeOvercurrentProtection1Delay", "s", "div4"),
         32: ("DischargeOvercurrentProtection2", "A", "div100"),
-        33: ("DischargeOvercurrentProtection2Delay", "s", "mul250"),
+        33: ("DischargeOvercurrentProtection2Delay", "ms", "mul250"),
         34: ("CellChargeUnderTemperatureAlarm", "°C", "dK"),
         35: ("CellChargeUnderTemperatureAlarmRecovery", "°C", "dK"),
         36: ("CellChargeUnderTemperatureProtection", "°C", "dK"),
@@ -190,24 +192,24 @@ class MapleLeafBeaver:
         101: ("DesignCapacity", "Ah", "div100"),
         104: ("SelfDischargeRate", "mA", "raw"),
         105: ("DischargeOvercurrentProtection2OrRealCapacity", "A or Ah", "div100"),
-        106: ("DischargeOvercurrentProtection2Delay2", "s", "mul250"),
+        106: ("DischargeOvercurrentProtection2Delay2", "ms", "mul250"),
         107: ("ChargeOvercurrentProtection2", "A", "div100"),
-        108: ("ChargeOvercurrentProtection2Delay", "s", "mul250"),
-        110: ("FunctionConfig1", "", "raw"),
-        111: ("FunctionConfig2", "", "raw"),
-        112: ("ProtectionConfig1", "", "raw"),
-        113: ("ProtectionConfig2", "", "raw"),
-        114: ("AlarmConfig1", "", "raw"),
-        115: ("AlarmConfig2", "", "raw"),
+        108: ("ChargeOvercurrentProtection2Delay", "ms", "mul250"),
+        110: ("FunctionConfig1", "", "hex"),
+        111: ("FunctionConfig2", "", "hex"),
+        112: ("ProtectionConfig1", "", "hex"),
+        113: ("ProtectionConfig2", "", "hex"),
+        114: ("AlarmConfig1", "", "hex"),
+        115: ("AlarmConfig2", "", "hex"),
         123: ("IdleSleepDelay", "", "raw"),
         160: ("ChargeCurrentLimit", "mA", "raw"),
         161: ("HistoryLogInterval", "s", "raw"),
-        162: ("HistoryLogStartTimeYearMonth", "", "raw"),
-        163: ("HistoryLogStartTimeDayHour", "", "raw"),
-        164: ("HistoryLogStartTimeMinSec", "", "raw"),
-        165: ("HistoryLogStopTimeYearMonth", "", "raw"),
-        166: ("HistoryLogStopTimeDayHour", "", "raw"),
-        167: ("HistoryLogStopTimeMinSec", "", "raw"),
+        162: ("HistoryLogStartTimeYearMonth", "", "bytes"),
+        163: ("HistoryLogStartTimeDayHour", "", "bytes"),
+        164: ("HistoryLogStartTimeMinSec", "", "bytes"),
+        165: ("HistoryLogStopTimeYearMonth", "", "bytes"),
+        166: ("HistoryLogStopTimeDayHour", "", "bytes"),
+        167: ("HistoryLogStopTimeMinSec", "", "bytes"),
         173: ("DischargeProtectionReleaseInterval", "s", "raw"),
         174: ("DischargeProtectionAutoRecoveryCount", "", "raw"),
         175: ("ChargeProtectionReleaseInterval", "s", "raw"),
@@ -537,6 +539,10 @@ class MapleLeafBeaver:
             return round((raw - 2731) / 10, 1)
         if decoding == "mul250":
             return raw * 250
+        if decoding == "hex":
+            return f"0x{raw:04X}"
+        if decoding == "bytes":
+            return f"{raw >> 8:02d}-{raw & 0xFF:02d}"
         return raw
 
     def tb_read_registers(self, addr, start, count):
@@ -586,7 +592,10 @@ class MapleLeafBeaver:
 
         for r in regs:
             key, unit, decoding = self.TB_PARAMS[r]
-            BD[key] = MapleLeafBeaver.tb_convert(values[r], decoding) if r in values else None
+            if r not in values or (unit and values[r] == 0xFFFF):
+                BD[key] = None
+            else:
+                BD[key] = MapleLeafBeaver.tb_convert(values[r], decoding)
         return BD
 
     def get_device_info(self, pack):

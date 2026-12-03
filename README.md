@@ -40,8 +40,9 @@ New functions:
   Values are converted to engineering units (mV, V, A, °C, s). Use this instead of `get_system_parameters()`.
 - `get_device_info(pack)`: BMS and pack serial numbers, manufacturers, manufacture date (Topband BDH).
 
-The register map (`TB_PARAMS`) comes from the vendor tool. A few delay scalings (`mul250`) still need
-confirmation on a real battery. Only read commands are implemented: nothing is ever written to the BMS.
+The register map (`TB_PARAMS`) comes from the vendor tool and was validated on a bank of four packs
+(2026-12-03). Delays marked `ms` are in milliseconds; 0xFFFF on a measured value means "not set" (None);
+configuration registers are returned as hex bit masks. Only read commands are implemented: nothing is ever written to the BMS.
 
 `test_topband.py` checks the frames against traffic captured from the vendor tool (no battery needed).
 
