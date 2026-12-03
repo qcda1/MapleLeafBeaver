@@ -2,6 +2,12 @@ import serial
 import time
 import logging
 
+# Standard module logger. The module never configures logging itself: the calling program
+# does it (logging.basicConfig(...) or its own handlers). With "%(module)s:%(lineno)d" in
+# the format, each message shows the exact line of this module where it was emitted.
+log = logging.getLogger("MapleLeafBeaver")
+log.addHandler(logging.NullHandler())
+
 class MapleLeafBeaver:
     """
     Module to get operational data from Maple Leaf Beaver 48VDC/100Ah LiFePO4 battery pack.
@@ -27,37 +33,18 @@ class MapleLeafBeaver:
     - Function: get_parameters(pack) get the 128 protection/configuration parameters (Topband 83H).
       This is the reliable replacement for get_system_parameters().
     - Function: get_device_info(pack) get serial numbers, manufacturers and manufacture date (Topband BDH)
+
+    Other:
+    - Function: scan_packs() list the pack addresses that answer on the bus ("00" to "0F")
+
+    Logging: the module uses the standard logger "MapleLeafBeaver" and never configures it.
+    Configure it in your program, e.g.
+        logging.basicConfig(level=logging.DEBUG, format="%(asctime)s %(levelname)s %(module)s:%(lineno)d %(message)s")
+    DEBUG shows every frame sent (TX) and received (RX) with its response time; WARNING reports
+    missing responses and retries; ERROR reports failures.
     
     """
 
-    class Logg:
-        """Created class logg because I couldn't get log to be defined and accessible in the methods
-        such as snd_cmd() and decode42()... Error was saying log was not defined or self.log was
-        not defined, etc. Unfortunately, even if the addition of this class fixes the use of logging
-        in the methods, it reports the line number of the following error() method instead of the
-        line of origin where the error occured..."""
-
-        def __init__(self, name="MapleLeafBeaver", level=logging.ERROR):
-            self.logger = logging.getLogger(name)
-            self.logger.setLevel(level)
-
-            # Configuration du handler
-            handler = logging.StreamHandler()
-            formatter = logging.Formatter("%(asctime)s - %(levelname)-5s %(module)s:%(lineno)s %(message)s")
-            handler.setFormatter(formatter)
-            self.logger.addHandler(handler)
-
-        def error(self, message, stack_info=True):
-            self.logger.error(message)
-
-        def info(self, message):
-            self.logger.info(message)
-
-        def debug(self, message):
-            self.logger.debug(message)
-
-        def warning(self, message):
-            self.logger.warning(message)
 
     # Communication protocol frame fields details
     SOI = "~"  # Start Of Information
@@ -70,7 +57,7 @@ class MapleLeafBeaver:
     CHECKSUM = "FD31"
     EOI = "\r"  # End Of Information
 
-    NBPACK = 3  # Number of packs in the battery bank
+    NBPACK = 15  # Highest pack address accepted (the BMS supports addresses 0x00 to 0x0F)
 
     # ------------------------------------------------------------------
     # Topband binary protocol (second protocol spoken by the BMS)
@@ -240,21 +227,22 @@ class MapleLeafBeaver:
         """
         self.device = device  # Enregistrer le port série comme variable d'instance
         self.baudrate = baudrate  # Enregistrer le baudrate comme variable d'instance
-        self.log = MapleLeafBeaver.Logg()
+        self.log = log  # Kept for compatibility: same object as the module logger
 
     @staticmethod
     def chkpack(pack):
+        """Check a pack address given as a 2 digit hex str ("00" to "0F")."""
         try:
-            if int(pack) < 0 or int(pack) > MapleLeafBeaver.NBPACK:
+            if len(pack) != 2 or int(pack, 16) < 0 or int(pack, 16) > MapleLeafBeaver.NBPACK:
                 return False
-        except:
+        except (TypeError, ValueError):
             return False
         return True
 
     @staticmethod
-    def snd_cmd(command, device, baudrate, log):
-        ''' Send communication frame to BMS via RS485 interface and comm link.'''
-        #        print(f"device: {device}, baudrate: {baudrate}")
+    def snd_cmd(command, device, baudrate, timeout=0.5, quiet=False):
+        """Send a Pylontech (YD1363) frame to the BMS and return the raw response (bytes),
+        or None on error. quiet=True logs a missing response at DEBUG level only (pack scan)."""
 
         # Return code description dict
         desc = {
@@ -275,33 +263,39 @@ class MapleLeafBeaver:
             + MapleLeafBeaver.checksum(command)
             + MapleLeafBeaver.EOI
         )
-        #    print("--sndcmd------------------------------------------------------------")
-        #    print("command=", command)
         full_command = bytearray(command, "ascii")
-        #    print("full_command=", full_command)
-        #    print("full_command(Hex)=", full_command.hex())
-        log.debug(f"full_command={full_command}")
-        log.debug(f"full_command(Hex)={full_command.hex()}")
-        #    print("--------------------------------------------------------------------")
+        log.debug(f"TX {device} {bytes(full_command)}")
+        t0 = time.monotonic()
         try:
             with serial.serial_for_url(device, baudrate) as s:
-                # print("Executing command via serialio...")
-                s.timeout = 0.1
-                s.write_timeout = 0.1
-                s.flushInput()
-                s.flushOutput()
+                s.timeout = timeout
+                s.write_timeout = timeout
+                s.reset_input_buffer()
+                s.reset_output_buffer()
                 s.write(full_command)
-                time.sleep(0.1)  # give serial port time to receive the data
-                response_line = s.read_until(b"\r\n")
-#                print("serial response is: %s", response_line.hex(':', 1), type(response_line), len(response_line), "\n")
-                if int(response_line[7:9]) != 0:
-                    log.error(f"Return code is not 0 in response_line... Error = {int(response_line[7:9])} and reason: {desc[int(response_line[7:9])]}")
-                    return None
-                return response_line
+                # The response ends with CR (0x0D); the ASCII hex payload never contains one.
+                response_line = s.read_until(b"\r")
         except Exception as e:
-            log.error(f"Serial read error: {e}")
-            log.error(f"Command execution failed: {full_command}")
+            log.error(f"Serial error on {device}: {e}")
+            log.error(f"Command execution failed: {bytes(full_command)}")
             return None
+        ms = (time.monotonic() - t0) * 1000
+        if not response_line:
+            (log.debug if quiet else log.warning)(f"No response after {ms:.0f} ms to {bytes(full_command)}")
+            return None
+        log.debug(f"RX {len(response_line)} bytes in {ms:.0f} ms: {bytes(response_line)}")
+        if not response_line.endswith(b"\r"):
+            log.error(f"Incomplete response (no CR): {bytes(response_line)}")
+            return None
+        try:
+            rc = int(response_line[7:9], 16)
+        except ValueError:
+            log.error(f"Malformed response: {bytes(response_line)}")
+            return None
+        if rc != 0:
+            log.error(f"Return code {rc} ({desc.get(rc, 'unknown')}) for {bytes(full_command)}")
+            return None
+        return response_line
 
 
     # Fonction pour calculer la valeur du checksum
@@ -332,7 +326,7 @@ class MapleLeafBeaver:
         return f"{checksum:04X}"
 
     @staticmethod
-    def decoder42(dtm, words, log):
+    def decoder42(dtm, words):
         """Decode frame for command 42H: Get analog value, fixed point
         as per Pylontech communication protocol.
         Returns a dict with timestamp added as first keyed item."""
@@ -340,6 +334,8 @@ class MapleLeafBeaver:
             c = 0
             t = 0
             temp = 0
+            if words is None:
+                return None
             BD = {}  # MapleLeafBeaver Data
             BD["dtm"] = dtm
             # Numéro du pack
@@ -399,7 +395,8 @@ class MapleLeafBeaver:
         The vendor tool never uses 47H: use get_parameters() (Topband 83H) instead."""
 
         try:
-            #print(words)
+            if words is None:
+                return None
             BD = {}  # MapleLeafBeaver Data
             BD["dtm"] = dtm
             BD["NPack"] = int(words[3 : 3 + 2].decode(), 16) # Pack number 0-32
@@ -424,41 +421,39 @@ class MapleLeafBeaver:
 
     def get_values(self, pack):
         """Get analog value, fixed point (42H) from pack number.
-        Pack number is a str from '00' to '32'.
+        Pack number is a 2 digit hex str from '00' to '0F'.
         """
         self.CID2 = "42"
         if MapleLeafBeaver.chkpack(pack):
             self.ADR = pack
         else:
-            return {"Error-": 'Wrong pack number... Should be "00" to "03".'}
+            return {"Error-": 'Wrong pack number... Should be "00" to "0F".'}
         dtm = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
         command = self.VER + self.ADR + self.CID1 + self.CID2 + self.LENGTH + self.INFO
         #        print("command:", command)
-        response_line = MapleLeafBeaver.snd_cmd(
-            command, self.device, self.baudrate, self.log
-        )
+        response_line = MapleLeafBeaver.snd_cmd(command, self.device, self.baudrate)
         #        print("Réponse:", response_line, len(response_line))
-        Dict = self.decoder42(dtm, response_line, self.log)
+        Dict = self.decoder42(dtm, response_line)
+        log.debug(f"get_values pack {pack}: {'OK' if Dict else 'failed'}")
 
         return Dict
 
     def get_system_parameters(self, pack):
         """Get system parameter, fixed point (47H) from pack number.
-        Pack number is a str from '00' to '03'.
+        Pack number is a 2 digit hex str from '00' to '0F'.
         """
         self.CID2 = "47"
         if MapleLeafBeaver.chkpack(pack):
             self.ADR = pack
         else:
-            return {"Error-": 'Wrong pack number... Should be "00" to "03".'}
+            return {"Error-": 'Wrong pack number... Should be "00" to "0F".'}
         dtm = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
         command = self.VER + self.ADR + self.CID1 + self.CID2 + self.LENGTH + self.INFO
         #        print("command:", command)
-        response_line = MapleLeafBeaver.snd_cmd(
-            command, self.device, self.baudrate, self.log
-        )
+        response_line = MapleLeafBeaver.snd_cmd(command, self.device, self.baudrate)
         #        print("Réponse:", response_line, len(response_line))
         Dict = self.decoder47(dtm, response_line)
+        log.debug(f"get_system_parameters pack {pack}: {'OK' if Dict else 'failed'}")
 
         return Dict
 
@@ -481,11 +476,12 @@ class MapleLeafBeaver:
         return frame + bytes([chk >> 8, chk & 0xFF, MapleLeafBeaver.TB_EOI])
 
     @staticmethod
-    def tb_snd_cmd(addr, cmd, data, device, baudrate, log, timeout=0.5):
+    def tb_snd_cmd(addr, cmd, data, device, baudrate, timeout=0.5, quiet=False):
         """Send a Topband frame and return the response payload (bytes after STATUS),
-        or None on error."""
+        or None on error. quiet=True logs a missing response at DEBUG level only."""
         frame = MapleLeafBeaver.tb_frame(addr, cmd, data)
-        log.debug(f"tb_frame(Hex)={frame.hex(' ')}")
+        log.debug(f"TX {device} {frame.hex(' ')}")
+        t0 = time.monotonic()
         try:
             with serial.serial_for_url(device, baudrate) as s:
                 s.timeout = timeout
@@ -496,18 +492,20 @@ class MapleLeafBeaver:
                 # Header: SOI ADR CMD LEN, then LEN bytes, then CHK_H CHK_L EOI
                 head = s.read(4)
                 if len(head) < 4:
-                    log.error(f"Topband: no response to {frame.hex(' ')}")
+                    ms = (time.monotonic() - t0) * 1000
+                    (log.debug if quiet else log.warning)(f"No response after {ms:.0f} ms to {frame.hex(' ')}")
                     return None
                 rest = s.read(head[3] + 3)
                 rsp = head + rest
-                log.debug(f"tb_response(Hex)={rsp.hex(' ')}")
         except Exception as e:
-            log.error(f"Serial read error: {e}")
+            log.error(f"Serial error on {device}: {e}")
             return None
-        return MapleLeafBeaver.tb_decode(rsp, addr, cmd, log)
+        ms = (time.monotonic() - t0) * 1000
+        log.debug(f"RX {len(rsp)} bytes in {ms:.0f} ms: {rsp.hex(' ')}")
+        return MapleLeafBeaver.tb_decode(rsp, addr, cmd)
 
     @staticmethod
-    def tb_decode(rsp, addr, cmd, log):
+    def tb_decode(rsp, addr, cmd):
         """Validate a Topband response and return its payload (after STATUS)."""
         if (len(rsp) < 8 or rsp[0] != MapleLeafBeaver.TB_SOI or rsp[-1] != MapleLeafBeaver.TB_EOI
                 or len(rsp) != rsp[3] + 7):
@@ -549,7 +547,7 @@ class MapleLeafBeaver:
         """Read count 16 bit registers from start (command 83H).
         Returns a list of int or None."""
         data = bytes([start >> 8, start & 0xFF, count >> 8, count & 0xFF])
-        payload = MapleLeafBeaver.tb_snd_cmd(addr, self.TB_GET_PARAM, data, self.device, self.baudrate, self.log)
+        payload = MapleLeafBeaver.tb_snd_cmd(addr, self.TB_GET_PARAM, data, self.device, self.baudrate)
         # payload: byte count, then the registers (big endian)
         if payload is None or payload[0] != count * 2 or len(payload) < 1 + count * 2:
             return None
@@ -558,13 +556,13 @@ class MapleLeafBeaver:
     def get_parameters(self, pack, block=16):
         """Get BMS parameters (protection thresholds, delays, balancing, heater, configuration)
         with the Topband command 83H. Replaces the unreliable Pylontech 47H.
-        Pack number is a str from '00' to '03'.
+        Pack number is a 2 digit hex str from '00' to '0F'.
         Registers are read in blocks of contiguous registers; a block that fails is
         retried one register at a time, as the vendor tool does.
         Returns a dict with timestamp added as first keyed item.
         """
         if not MapleLeafBeaver.chkpack(pack):
-            return {"Error-": 'Wrong pack number... Should be "00" to "03".'}
+            return {"Error-": 'Wrong pack number... Should be "00" to "0F".'}
         addr = int(pack, 16)
         BD = {}
         BD["dtm"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
@@ -579,12 +577,14 @@ class MapleLeafBeaver:
             else:
                 runs.append([r])
 
+        t0 = time.monotonic()
         values = {}
         for run in runs:
             res = self.tb_read_registers(addr, run[0], len(run))
             if res is not None:
                 values.update(zip(run, res))
             else:
+                log.warning(f"Pack {pack}: block read of registers {run[0]}-{run[-1]} failed, reading one by one")
                 for r in run:
                     one = self.tb_read_registers(addr, r, 1)
                     if one is not None:
@@ -596,50 +596,74 @@ class MapleLeafBeaver:
                 BD[key] = None
             else:
                 BD[key] = MapleLeafBeaver.tb_convert(values[r], decoding)
+        missing = [r for r in regs if r not in values]
+        if missing:
+            log.error(f"Pack {pack}: {len(missing)} parameter registers could not be read: {missing}")
+        log.debug(f"get_parameters pack {pack}: {len(values)}/{len(regs)} registers in {time.monotonic() - t0:.2f} s")
         return BD
 
     def get_device_info(self, pack):
         """Get identification strings (serial numbers, manufacturers, manufacture date)
         with the Topband command BDH.
-        Pack number is a str from '00' to '03'.
+        Pack number is a 2 digit hex str from '00' to '0F'.
         Returns a dict with timestamp added as first keyed item.
         """
         if not MapleLeafBeaver.chkpack(pack):
-            return {"Error-": 'Wrong pack number... Should be "00" to "03".'}
+            return {"Error-": 'Wrong pack number... Should be "00" to "0F".'}
         addr = int(pack, 16)
         BD = {}
         BD["dtm"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
         BD["NPack"] = addr
         for key, (reg, length) in self.TB_INFO.items():
             data = bytes([reg >> 8, reg & 0xFF, length >> 8, length & 0xFF])
-            payload = MapleLeafBeaver.tb_snd_cmd(addr, self.TB_GET_BYTE, data, self.device, self.baudrate, self.log)
+            payload = MapleLeafBeaver.tb_snd_cmd(addr, self.TB_GET_BYTE, data, self.device, self.baudrate)
             # payload: byte count, then the ASCII bytes
             if payload is None:
                 BD[key] = None
             else:
                 BD[key] = payload[1:1 + payload[0]].decode("ascii", "replace").replace("\0", "").strip()
+        log.debug(f"get_device_info pack {pack}: {sum(v is not None for v in BD.values()) - 2}/{len(self.TB_INFO)} fields")
         return BD
+
+    def scan_packs(self, first=0, last=None):
+        """Find the packs present on the bus by sending the Pylontech 42H command to
+        every address from first to last (default: 0 to NBPACK).
+        Returns the list of addresses that answered, as 2 digit hex str ("00", "01"...).
+        Each missing address costs one serial timeout (0.5 s)."""
+        last = MapleLeafBeaver.NBPACK if last is None else last
+        found = []
+        for n in range(first, last + 1):
+            adr = f"{n:02X}"
+            command = self.VER + adr + self.CID1 + "42" + self.LENGTH + self.INFO
+            if MapleLeafBeaver.snd_cmd(command, self.device, self.baudrate, quiet=True) is not None:
+                found.append(adr)
+        log.info(f"scan_packs: {len(found)} pack(s) found at {found} on {self.device}")
+        return found
 
 
 if __name__ == "__main__":
-    """ATTENTION: This main section takes for granted the following:
-    1- This program support a battery bank of four batteries.
-    2- The USB RS485 interface has a iProduct name "USB2.0-Serial". You can
-       use the function with the default interface name of /dev/ttyUSB2 if
-       your computer's interface is named as such.
+    """Demo: find the packs on the bus, then print for each pack the identification,
+    the parameters (Topband protocol) and the live values (Pylontech 42H), one column per pack.
 
-    A future version of this module will auto-detect the number of packs
-    to process.
+    Usage: python MapleLeafBeaver.py [--device /dev/ttyUSB0] [--debug] [--last 15]
+    Without --device, the USB-RS485 adapter is found by its iProduct name "USB2.0-Serial"
+    (see: lsusb -v | grep iProduct).
     """
 
-
+    import argparse
     from serial.tools import list_ports
-    import pprint
+
+    parser = argparse.ArgumentParser(description="Maple Leaf Beaver battery bank report")
+    parser.add_argument("--device", help="serial device, e.g. /dev/ttyUSB0")
+    parser.add_argument("--baudrate", type=int, default=9600)
+    parser.add_argument("--last", type=int, default=MapleLeafBeaver.NBPACK, help="highest pack address to scan")
+    parser.add_argument("--debug", action="store_true", help="log every frame sent and received")
+    args = parser.parse_args()
 
     logging.basicConfig(
-        level=logging.WARNING,
+        level=logging.DEBUG if args.debug else logging.WARNING,
+        format="%(asctime)s %(levelname)-7s %(module)s:%(lineno)d %(message)s",
     )
-    log = logging.getLogger("MapleLeafBeaver")
 
     # Get device name from Linux
     def get_USB_device(name):
@@ -654,62 +678,38 @@ if __name__ == "__main__":
         log.error("No communication port found...")
         return "None"
 
+    def print_table(rows, units=None, key_width=24, col_width=12):
+        """Print a list of dicts side by side, one column per pack."""
+        rows = [r if r else {} for r in rows]
+        keys = []
+        for r in rows:  # union of keys, in order of appearance
+            keys += [k for k in r if k not in keys]
+        values = [len(str(v)) for r in rows for v in r.values()]
+        col_width = max([col_width] + [n + 2 for n in values])
+        unit_col = units is not None
+        header = f"{'Key':<{key_width}} " + (f"{'Unit':<6}" if unit_col else "")
+        header += "".join(f"{'P' + str(r.get('NPack', '?')):<{col_width}}" for r in rows)
+        print("\n" + header)
+        print("=" * len(header))
+        for k in keys:
+            line = f"{k:<{key_width}} " + (f"{units.get(k, ''):<6}" if unit_col else "")
+            line += "".join(f"{str(r.get(k, '-')):<{col_width}}" for r in rows)
+            print(line)
 
-    p = MapleLeafBeaver(get_USB_device("USB2.0-Serial"), 9600)
-    # print(p.get_protocol_version())
-    # print(p.get_manufacturer_info())
-    #pprint.pp(p.get_system_parameters("00"))
-    #pprint.pp(p.get_system_parameters("01"))
-    #pprint.pp(p.get_system_parameters("02"))
-    #pprint.pp(p.get_system_parameters("03"))
-    # print(p.get_management_info())
-    # print(p.get_module_serial_number())
-    # print(p.get_values())
-    #pprint.pp(p.get_values("00"))
-    #pprint.pp(p.get_values("01"))
-    #pprint.pp(p.get_values("02"))
-    #pprint.pp(p.get_values("03"))
+    device = args.device or get_USB_device("USB2.0-Serial")
+    p = MapleLeafBeaver(device, args.baudrate)
 
-    # Print get_system_parameters() output in four columns
-    p0 = p.get_system_parameters("00")
-    p1 = p.get_system_parameters("01")
-    p2 = p.get_system_parameters("02")
-    p3 = p.get_system_parameters("03")
-    # Keys to print
-    keys = p0.keys()
-    # Header
-    print(f"\n\n{'Key':<30} {'P0':<25} {'P1':<25} {'P2':<25} {'P3':<25}")
-    print("=" * 128)
-    # Affichage des valeurs alignées en colonnes
-    for key in keys:        
-        print(f"{key:<30} {p0[key]:<25} {p1[key]:<25} {p2[key]:<25} {p3[key]:<25}")
+    packs = p.scan_packs(0, args.last)
+    print(f"{len(packs)} pack(s) found on {device}: {', '.join(packs) if packs else 'none'}")
+    if not packs:
+        raise SystemExit(1)
 
-    # Print get_device_info() output in four columns (Topband protocol)
-    packs = [p.get_device_info(f"{n:02d}") for n in range(4)]
-    print(f"\n\n{'Key':<22} {'P0':<26} {'P1':<26} {'P2':<26} {'P3':<26}")
-    print("=" * 130)
-    for key in packs[0].keys():
-        print(f"{key:<22} " + " ".join(f"{str(d.get(key)):<26}" for d in packs))
+    # Identification (Topband BDH)
+    print_table([p.get_device_info(a) for a in packs], key_width=22, col_width=24)
 
-    # Print get_parameters() output in four columns (Topband protocol)
-    packs = [p.get_parameters(f"{n:02d}") for n in range(4)]
-    print(f"\n\n{'Key':<52} {'Unit':<5} {'P0':<10} {'P1':<10} {'P2':<10} {'P3':<10}")
-    print("=" * 100)
+    # Parameters (Topband 83H)
     units = {k: u for k, u, d in MapleLeafBeaver.TB_PARAMS.values()}
-    for key in packs[0].keys():
-        print(f"{key:<52} {units.get(key, ''):<5} " + " ".join(f"{str(d.get(key)):<10}" for d in packs))
+    print_table([p.get_parameters(a) for a in packs], units=units, key_width=50, col_width=11)
 
-    # Print get_values() output in four columns
-    p0 = p.get_values("00")
-    p1 = p.get_values("01")
-    p2 = p.get_values("02")
-    p3 = p.get_values("03")
-    # Keys to print
-    keys = p0.keys()
-    # Header
-    print(f"\n\n{'Key':<10} {'P0':<20} {'P1':<20} {'P2':<20} {'P3':<20}")
-    print("=" * 93)
-    # Affichage des valeurs alignées en colonnes
-    for key in keys:
-        print(f"{key:<10} {p0[key]:<20} {p1[key]:<20} {p2[key]:<20} {p3[key]:<20}")
-
+    # Live values (Pylontech 42H)
+    print_table([p.get_values(a) for a in packs], key_width=10, col_width=21)

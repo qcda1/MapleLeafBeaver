@@ -32,6 +32,7 @@ class Fake:
             else: data=bytes([0,n])+b"X"*n
             fr=bytes([0xEF,f[1],f[2],len(data)])+data; c=M.tb_checksum(fr); s.buf=fr+bytes([c>>8,c&255,0x16])
     def read(s,n): r,s.buf=s.buf[:n],s.buf[n:]; return r
+    def read_until(s,t): i=s.buf.find(t); i=len(s.buf) if i<0 else i+len(t); r,s.buf=s.buf[:i],s.buf[i:]; return r
 serial.serial_for_url=Fake
 p=M("fake",9600)
 assert p.tb_read_registers(0,181,1)==[0x00FF]
@@ -45,11 +46,11 @@ for r,(k,u,d) in M.TB_PARAMS.items(): assert par[k]==M.tb_convert(r,d),(r,k)
 assert len(par)==130; print("128 registers mapped correctly")
 # 3) Corrupted checksum is rejected
 bad=bytearray(R["83:181"]); bad[-2]^=1
-assert M.tb_decode(bytes(bad),0,0x83,log) is None
+assert M.tb_decode(bytes(bad),0,0x83) is None
 
 # 4) Real block read from rasp02 (2026-12-03): registers 0..15 of pack 0
 rsp=H("ef 00 83 22 00 20 0e 10 0d 48 0e 10 0d 7a 0e 42 0d 7a 00 06 16 44 15 e0 16 80 15 e0 00 02 0b 86 0c 80 0a 8c 0c 80 f8 2b 16")
-pl=M.tb_decode(rsp,0,0x83,log); regs=[pl[1+2*i]*256+pl[2+2*i] for i in range(16)]
+pl=M.tb_decode(rsp,0,0x83); regs=[pl[1+2*i]*256+pl[2+2*i] for i in range(16)]
 assert regs[0]==3600 and regs[1]==3400 and M.tb_convert(regs[9],"div100")==57.6 and M.tb_convert(regs[14],"raw")==2700
 assert M.tb_convert(0x39F5,"hex")=="0x39F5" and M.tb_convert(0x1808,"bytes")=="24-08"
 print("real BMS block decoded: OK")

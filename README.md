@@ -44,6 +44,19 @@ The register map (`TB_PARAMS`) comes from the vendor tool and was validated on a
 (2026-12-03). Delays marked `ms` are in milliseconds; 0xFFFF on a measured value means "not set" (None);
 configuration registers are returned as hex bit masks. Only read commands are implemented: nothing is ever written to the BMS.
 
+### Running the module as a program
+
+    python MapleLeafBeaver.py [--device /dev/ttyUSB0] [--last 15] [--debug]
+
+It scans pack addresses 00 to 0F (or up to `--last`), then prints identification, parameters and live
+values with one column per pack found. `--debug` logs every frame sent and received.
+
+### Logging
+
+The module uses the standard logger `MapleLeafBeaver` and does not configure it: your program does
+(e.g. `logging.basicConfig(...)`). With `%(module)s:%(lineno)d` in the format, each message shows the
+exact line where it was emitted, also when the module is called from another program.
+
 `test_topband.py` checks the frames against traffic captured from the vendor tool (no battery needed).
 
 ## MapleLeafBeaver usage and example
