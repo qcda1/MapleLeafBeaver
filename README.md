@@ -12,37 +12,45 @@ The communication protocol used at the network layer is RS485. This module was d
 
 
 ## BMS protocol
-With the use of the battery monitoring software provided by Maple Leaf and Wireshark USB communication sniffer program, I was able to determine that the BMS uses a subset of Pylontech RS485 protocol to expose operating data to an external program. This is valid for a certain amount of the available information. The BMS also respond to another set of commands that I have not yet identified.
+With the use of the battery monitoring software provided by Maple Leaf and Wireshark USB communication sniffer program, I was able to determine that the BMS uses a subset of Pylontech RS485 protocol to expose operating data to an external program. This is valid for a certain amount of the available information. 
 
-This first implementation of the module provide functions to get the following two sets of operating data:
-- Get analog value, fixed point (CID2=42<sub>H</sub>). Most if not all useful operational values are in this command.
-- Get system parameter, fixed point (CID2=47<sub>H</sub>). Note that data from that command is not clean all the way. Need to study further.
-
-Included in this repository is a document detailing the protocol used here. It is based on multiple annotated PDF Chinese documents.
-
-## Topband protocol (develop branch)
-
-Reverse engineering of the vendor tool (BMS_TOOL V3.36, C#/.NET) showed that the BMS, made by
+Additional reverse engineering of the vendor tool (BMS_TOOL V3.36) showed that the BMS, made by
 Shenzhen Topband, speaks **two** protocols on the same RS485 (or CAN) link:
 
 - the Pylontech/YD1363 ASCII protocol, used by the vendor tool only for live values (42H), alarms (44H),
   clock (4DH/4EH) and manufacturer info (51H);
-- a binary Topband protocol for everything else. **The vendor tool never uses 47H**, which explains
-  the inconsistent values returned by `get_system_parameters()`.
+- a binary Topband protocol for everything else.
 
 Topband frame: `EF ADR CMD LEN DATA CHK_H CHK_L 16`, with `CHK = 0x10000 - sum(ADR..DATA)`.
 The response carries a status byte (00 = OK) before its data.
 
-New functions:
+Available functions:
 
-- `get_parameters(pack)`: 128 protection and configuration registers (Topband 83H): cell and pack
-  over/under-voltage, over-current, temperature limits, balancing, heater, delays, configuration.
-  Values are converted to engineering units (mV, V, A, °C, s). Use this instead of `get_system_parameters()`.
-- `get_device_info(pack)`: BMS and pack serial numbers, manufacturers, manufacture date (Topband BDH).
+Pack number is a 2 digit hex str from '00' to '0F'.
+
+- `get_device_info(pack)`: Get identification strings (serial numbers, manufacturers, manufacture date)
+   with the Topband command BDH. Returns a dict with timestamp added as first keyed item.
+
+- `get_parameters(pack, block=16)`: Get BMS parameters (protection thresholds, delays, balancing, heater, 
+   configuration) with the Topband command 83H. Replaces the unreliable Pylontech 47H. Registers are read 
+   in blocks of contiguous registers; a block that fails is retried one register at a time, as the vendor 
+   tool does. Returns a dict with timestamp added as first keyed item.
+
+- `get_system_parameters(pack)`: Get system parameter, fixed point (47H) from pack number.
+   
+- `get_values(pack)`: Get analog value, fixed point (42H) from pack number.
+
+- `scan_packs(first=0, last=None)`: Find the packs present on the bus by sending the Pylontech 42H 
+   command to every address from first to last (default: 0 to NBPACK). Returns the list of addresses that
+   answered, as 2 digit hex str ("00", "01"...). Each missing address costs one serial timeout (0.5 s).
+
+- `tb_read_registers(pack, start, count)`: Read count frompack 16 bit registers from start 
+   (Topband protocol command 83H). Returns a list of int or None.
 
 The register map (`TB_PARAMS`) comes from the vendor tool and was validated on a bank of four packs
 (2026-12-03). Delays marked `ms` are in milliseconds; 0xFFFF on a measured value means "not set" (None);
 configuration registers are returned as hex bit masks. Only read commands are implemented: nothing is ever written to the BMS.
+
 
 ### Running the module as a program
 
