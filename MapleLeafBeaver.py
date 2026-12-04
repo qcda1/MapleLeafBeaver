@@ -16,8 +16,8 @@ class MapleLeafBeaver:
     Example usage:
     from MapleLeafBeaver import MapleLeafBeaver
     p = MapleLeafBeaver() # Default is MapleLeafBeaver("/dev/ttyUSB2", 9600)
-    p.get_values("00")
-    p.get_system_parameters("00")
+    p.get_values(0)
+    p.get_parameters(0)
 
     The battery's BMS use a subset of Pylontech communication protocol on RS485. Functions defined
     in this modules simplify the data acquisition and provide results in the form of Python dict with
@@ -35,7 +35,10 @@ class MapleLeafBeaver:
     - Function: get_device_info(pack) get serial numbers, manufacturers and manufacture date (Topband BDH)
 
     Other:
-    - Function: scan_packs() list the pack addresses that answer on the bus ("00" to "0F")
+    - Function: scan_packs() list the pack numbers that answer on the bus (0 to 15)
+
+    Pack numbers are int from 0 to 15 (the BMS address). For compatibility, the former
+    2 digit hex str ("00" to "0F") is still accepted by the get_xxx() functions.
 
     Logging: the module uses the standard logger "MapleLeafBeaver" and never configures it.
     Configure it in your program, e.g.
@@ -49,7 +52,7 @@ class MapleLeafBeaver:
     # Communication protocol frame fields details
     SOI = "~"  # Start Of Information
     VER = "21"  # Version du protocol
-    ADR = "00"  # Numéro du pack
+    ADR = "00"  # Pack number as 2 hex digits in the Pylontech frame (built from the int pack number)
     CID1 = "46"  # MapleLeafBeaver Data
     CID2 = "42"  # Commande exemple: "42H = Get analog value, fixed point"
     LENGTH = "E002"  # LENGTH
@@ -230,14 +233,22 @@ class MapleLeafBeaver:
         self.log = log  # Kept for compatibility: same object as the module logger
 
     @staticmethod
+    def pack_number(pack):
+        """Return the pack number as an int from 0 to NBPACK, or None if invalid.
+        pack is an int; a 2 digit hex str ("00" to "0F") is still accepted for compatibility."""
+        if isinstance(pack, str):
+            try:
+                pack = int(pack, 16) if len(pack) == 2 else None
+            except ValueError:
+                pack = None
+        if isinstance(pack, bool) or not isinstance(pack, int) or not 0 <= pack <= MapleLeafBeaver.NBPACK:
+            return None
+        return pack
+
+    @staticmethod
     def chkpack(pack):
-        """Check a pack address given as a 2 digit hex str ("00" to "0F")."""
-        try:
-            if len(pack) != 2 or int(pack, 16) < 0 or int(pack, 16) > MapleLeafBeaver.NBPACK:
-                return False
-        except (TypeError, ValueError):
-            return False
-        return True
+        """Check a pack number (int from 0 to NBPACK)."""
+        return MapleLeafBeaver.pack_number(pack) is not None
 
     @staticmethod
     def snd_cmd(command, device, baudrate, timeout=0.5, quiet=False):
@@ -421,13 +432,14 @@ class MapleLeafBeaver:
 
     def get_values(self, pack):
         """Get analog value, fixed point (42H) from pack number.
-        Pack number is a 2 digit hex str from '00' to '0F'.
+        pack: pack number, int from 0 to 15.
         """
         self.CID2 = "42"
-        if MapleLeafBeaver.chkpack(pack):
-            self.ADR = pack
-        else:
-            return {"Error-": 'Wrong pack number... Should be "00" to "0F".'}
+        n = MapleLeafBeaver.pack_number(pack)
+        if n is None:
+            return {"Error-": f"Wrong pack number {pack!r}... Should be an int from 0 to {MapleLeafBeaver.NBPACK}."}
+        pack = n
+        self.ADR = f"{pack:02X}"
         dtm = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
         command = self.VER + self.ADR + self.CID1 + self.CID2 + self.LENGTH + self.INFO
         #        print("command:", command)
@@ -440,13 +452,14 @@ class MapleLeafBeaver:
 
     def get_system_parameters(self, pack):
         """Get system parameter, fixed point (47H) from pack number.
-        Pack number is a 2 digit hex str from '00' to '0F'.
+        pack: pack number, int from 0 to 15.
         """
         self.CID2 = "47"
-        if MapleLeafBeaver.chkpack(pack):
-            self.ADR = pack
-        else:
-            return {"Error-": 'Wrong pack number... Should be "00" to "0F".'}
+        n = MapleLeafBeaver.pack_number(pack)
+        if n is None:
+            return {"Error-": f"Wrong pack number {pack!r}... Should be an int from 0 to {MapleLeafBeaver.NBPACK}."}
+        pack = n
+        self.ADR = f"{pack:02X}"
         dtm = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
         command = self.VER + self.ADR + self.CID1 + self.CID2 + self.LENGTH + self.INFO
         #        print("command:", command)
@@ -469,17 +482,17 @@ class MapleLeafBeaver:
         return (0x10000 - sum(frame[1:])) & 0xFFFF
 
     @staticmethod
-    def tb_frame(addr: int, cmd: int, data: bytes) -> bytes:
-        """Build a complete Topband frame."""
-        frame = bytes([MapleLeafBeaver.TB_SOI, addr, cmd, len(data)]) + bytes(data)
+    def tb_frame(pack: int, cmd: int, data: bytes) -> bytes:
+        """Build a complete Topband frame for pack number pack (int)."""
+        frame = bytes([MapleLeafBeaver.TB_SOI, pack, cmd, len(data)]) + bytes(data)
         chk = MapleLeafBeaver.tb_checksum(frame)
         return frame + bytes([chk >> 8, chk & 0xFF, MapleLeafBeaver.TB_EOI])
 
     @staticmethod
-    def tb_snd_cmd(addr, cmd, data, device, baudrate, timeout=0.5, quiet=False):
+    def tb_snd_cmd(pack, cmd, data, device, baudrate, timeout=0.5, quiet=False):
         """Send a Topband frame and return the response payload (bytes after STATUS),
         or None on error. quiet=True logs a missing response at DEBUG level only."""
-        frame = MapleLeafBeaver.tb_frame(addr, cmd, data)
+        frame = MapleLeafBeaver.tb_frame(pack, cmd, data)
         log.debug(f"TX {device} {frame.hex(' ')}")
         t0 = time.monotonic()
         try:
@@ -502,16 +515,16 @@ class MapleLeafBeaver:
             return None
         ms = (time.monotonic() - t0) * 1000
         log.debug(f"RX {len(rsp)} bytes in {ms:.0f} ms: {rsp.hex(' ')}")
-        return MapleLeafBeaver.tb_decode(rsp, addr, cmd)
+        return MapleLeafBeaver.tb_decode(rsp, pack, cmd)
 
     @staticmethod
-    def tb_decode(rsp, addr, cmd):
+    def tb_decode(rsp, pack, cmd):
         """Validate a Topband response and return its payload (after STATUS)."""
         if (len(rsp) < 8 or rsp[0] != MapleLeafBeaver.TB_SOI or rsp[-1] != MapleLeafBeaver.TB_EOI
                 or len(rsp) != rsp[3] + 7):
             log.error(f"Topband: malformed response {rsp.hex(' ')}")
             return None
-        if rsp[1] != addr or rsp[2] != cmd:
+        if rsp[1] != pack or rsp[2] != cmd:
             log.error(f"Topband: unexpected address/command in {rsp.hex(' ')}")
             return None
         chk = MapleLeafBeaver.tb_checksum(rsp[:-3])
@@ -543,11 +556,11 @@ class MapleLeafBeaver:
             return f"{raw >> 8:02d}-{raw & 0xFF:02d}"
         return raw
 
-    def tb_read_registers(self, addr, start, count):
+    def tb_read_registers(self, pack, start, count):
         """Read count 16 bit registers from start (command 83H).
         Returns a list of int or None."""
         data = bytes([start >> 8, start & 0xFF, count >> 8, count & 0xFF])
-        payload = MapleLeafBeaver.tb_snd_cmd(addr, self.TB_GET_PARAM, data, self.device, self.baudrate)
+        payload = MapleLeafBeaver.tb_snd_cmd(pack, self.TB_GET_PARAM, data, self.device, self.baudrate)
         # payload: byte count, then the registers (big endian)
         if payload is None or payload[0] != count * 2 or len(payload) < 1 + count * 2:
             return None
@@ -556,17 +569,18 @@ class MapleLeafBeaver:
     def get_parameters(self, pack, block=16):
         """Get BMS parameters (protection thresholds, delays, balancing, heater, configuration)
         with the Topband command 83H. Replaces the unreliable Pylontech 47H.
-        Pack number is a 2 digit hex str from '00' to '0F'.
+        pack: pack number, int from 0 to 15.
         Registers are read in blocks of contiguous registers; a block that fails is
         retried one register at a time, as the vendor tool does.
         Returns a dict with timestamp added as first keyed item.
         """
-        if not MapleLeafBeaver.chkpack(pack):
-            return {"Error-": 'Wrong pack number... Should be "00" to "0F".'}
-        addr = int(pack, 16)
+        n = MapleLeafBeaver.pack_number(pack)
+        if n is None:
+            return {"Error-": f"Wrong pack number {pack!r}... Should be an int from 0 to {MapleLeafBeaver.NBPACK}."}
+        pack = n
         BD = {}
         BD["dtm"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-        BD["NPack"] = addr
+        BD["NPack"] = pack
 
         # Group the known registers in contiguous runs of at most `block` registers
         regs = sorted(self.TB_PARAMS)
@@ -580,13 +594,13 @@ class MapleLeafBeaver:
         t0 = time.monotonic()
         values = {}
         for run in runs:
-            res = self.tb_read_registers(addr, run[0], len(run))
+            res = self.tb_read_registers(pack, run[0], len(run))
             if res is not None:
                 values.update(zip(run, res))
             else:
                 log.warning(f"Pack {pack}: block read of registers {run[0]}-{run[-1]} failed, reading one by one")
                 for r in run:
-                    one = self.tb_read_registers(addr, r, 1)
+                    one = self.tb_read_registers(pack, r, 1)
                     if one is not None:
                         values[r] = one[0]
 
@@ -605,18 +619,19 @@ class MapleLeafBeaver:
     def get_device_info(self, pack):
         """Get identification strings (serial numbers, manufacturers, manufacture date)
         with the Topband command BDH.
-        Pack number is a 2 digit hex str from '00' to '0F'.
+        pack: pack number, int from 0 to 15.
         Returns a dict with timestamp added as first keyed item.
         """
-        if not MapleLeafBeaver.chkpack(pack):
-            return {"Error-": 'Wrong pack number... Should be "00" to "0F".'}
-        addr = int(pack, 16)
+        n = MapleLeafBeaver.pack_number(pack)
+        if n is None:
+            return {"Error-": f"Wrong pack number {pack!r}... Should be an int from 0 to {MapleLeafBeaver.NBPACK}."}
+        pack = n
         BD = {}
         BD["dtm"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-        BD["NPack"] = addr
+        BD["NPack"] = pack
         for key, (reg, length) in self.TB_INFO.items():
             data = bytes([reg >> 8, reg & 0xFF, length >> 8, length & 0xFF])
-            payload = MapleLeafBeaver.tb_snd_cmd(addr, self.TB_GET_BYTE, data, self.device, self.baudrate)
+            payload = MapleLeafBeaver.tb_snd_cmd(pack, self.TB_GET_BYTE, data, self.device, self.baudrate)
             # payload: byte count, then the ASCII bytes
             if payload is None:
                 BD[key] = None
@@ -628,15 +643,14 @@ class MapleLeafBeaver:
     def scan_packs(self, first=0, last=None):
         """Find the packs present on the bus by sending the Pylontech 42H command to
         every address from first to last (default: 0 to NBPACK).
-        Returns the list of addresses that answered, as 2 digit hex str ("00", "01"...).
+        Returns the list of pack numbers (int) that answered, e.g. [0, 1, 2, 3, 4].
         Each missing address costs one serial timeout (0.5 s)."""
         last = MapleLeafBeaver.NBPACK if last is None else last
         found = []
         for n in range(first, last + 1):
-            adr = f"{n:02X}"
-            command = self.VER + adr + self.CID1 + "42" + self.LENGTH + self.INFO
+            command = self.VER + f"{n:02X}" + self.CID1 + "42" + self.LENGTH + self.INFO
             if MapleLeafBeaver.snd_cmd(command, self.device, self.baudrate, quiet=True) is not None:
-                found.append(adr)
+                found.append(n)
         log.info(f"scan_packs: {len(found)} pack(s) found at {found} on {self.device}")
         return found
 
@@ -700,7 +714,7 @@ if __name__ == "__main__":
     p = MapleLeafBeaver(device, args.baudrate)
 
     packs = p.scan_packs(0, args.last)
-    print(f"{len(packs)} pack(s) found on {device}: {', '.join(packs) if packs else 'none'}")
+    print(f"{len(packs)} pack(s) found on {device}: {', '.join(map(str, packs)) if packs else 'none'}")
     if not packs:
         raise SystemExit(1)
 

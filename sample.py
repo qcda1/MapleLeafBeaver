@@ -11,6 +11,6 @@ log = logging.getLogger("Sample")
 
 p = MapleLeafBeaver("/dev/ttyUSB2", 9600)
 
-pp(p.get_system_parameters("00"))
+pp(p.get_parameters(0))
 
-pp(p.get_values("00"))
+pp(p.get_values(0))

@@ -36,10 +36,10 @@ class Fake:
 serial.serial_for_url=Fake
 p=M("fake",9600)
 assert p.tb_read_registers(0,181,1)==[0x00FF]
-info=p.get_device_info("00"); print(info)
+info=p.get_device_info(0); print(info)
 assert info["PackSerialNumber"]=="MWT20221118 0622".replace(" ","") or info["PackSerialNumber"].startswith("MWT2022111806")
 assert info["BmsManufacturer"]=="BMS450009922 0000SZTB".replace(" ","")
-par=p.get_parameters("00")
+par=p.get_parameters(0)
 print({k:par[k] for k in list(par)[:6]}, "... NtcConfigSensorMask:", par["NtcConfigSensorMask"], " CellChargeUnderTemperatureAlarm:", par["CellChargeUnderTemperatureAlarm"])
 import itertools
 for r,(k,u,d) in M.TB_PARAMS.items(): assert par[k]==M.tb_convert(r,d),(r,k)
@@ -54,4 +54,10 @@ pl=M.tb_decode(rsp,0,0x83); regs=[pl[1+2*i]*256+pl[2+2*i] for i in range(16)]
 assert regs[0]==3600 and regs[1]==3400 and M.tb_convert(regs[9],"div100")==57.6 and M.tb_convert(regs[14],"raw")==2700
 assert M.tb_convert(0x39F5,"hex")=="0x39F5" and M.tb_convert(0x1808,"bytes")=="24-08"
 print("real BMS block decoded: OK")
+
+# 5) Pack numbers: int is the standard, 2 digit hex str still accepted
+assert M.pack_number(4)==4 and M.pack_number("0F")==15 and M.pack_number(16) is None
+assert M.pack_number("4") is None and M.pack_number(True) is None and M.pack_number(None) is None
+assert p.get_device_info("01")["NPack"]==1 and "Error-" in p.get_parameters(16)
+print("pack numbers: OK")
 print("ALL TESTS PASSED")
