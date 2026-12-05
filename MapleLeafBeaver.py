@@ -716,7 +716,7 @@ class MapleLeafBeaver:
             return None
         status = rsp[4]
         if status != 0:
-            log.error(f"Topband: status 0x{status:02X} for command 0x{cmd:02X}")
+            log.error(f"Topband: pack {pack} answered status 0x{status:02X} (refused) to command 0x{cmd:02X} {rsp.hex(' ')}")
             return None
         return rsp[5:-3]
 
