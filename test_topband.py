@@ -78,4 +78,18 @@ assert r["Time"]=="2026-10-19 13:24:29" and r["Event"]=="Pack overvoltage protec
 assert (r["PackVolt"],r["Current"],r["RemCap"],r["TotCap"],r["SOC"])==(56.88,-0.62,100.0,100.0,100)
 assert (r["VCellMax"],r["VCellMin"],r["VCellDiff"])==(3564,3534,30)
 print("history record: OK")
+
+# 8) Retry: the first frame gets no response, the second one does
+class Drop(Fake):
+    sent = 0
+    def write(s, f):
+        Drop.sent += 1
+        Fake.write(s, f)
+        if Drop.sent == 1: s.buf = b""
+serial.serial_for_url = Drop
+assert p.tb_read_registers(0, 181, 1) == [0x00FF] and Drop.sent == 2
+Drop.sent = 0
+assert M.snd_cmd("2100464 2E00200".replace(" ",""), "fake", 9600, quiet=True) is None and Drop.sent == 1  # no retry in scans
+serial.serial_for_url = Fake
+print("retry: OK")
 print("ALL TESTS PASSED")

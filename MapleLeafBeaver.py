@@ -64,6 +64,7 @@ class MapleLeafBeaver:
     EOI = "\r"  # End Of Information
 
     NBPACK = 15  # Highest pack address accepted (the BMS supports addresses 0x00 to 0x0F)
+    RETRIES = 1  # A command left without a (complete) response is sent again this many times
 
     # ------------------------------------------------------------------
     # Topband binary protocol (second protocol spoken by the BMS)
@@ -389,9 +390,10 @@ class MapleLeafBeaver:
         return MapleLeafBeaver.pack_number(pack) is not None
 
     @staticmethod
-    def snd_cmd(command, device, baudrate, timeout=0.5, quiet=False):
+    def snd_cmd(command, device, baudrate, timeout=0.5, quiet=False, retries=None):
         """Send a Pylontech (YD1363) frame to the BMS and return the raw response (bytes),
-        or None on error. quiet=True logs a missing response at DEBUG level only (pack scan)."""
+        or None on error. A missing or incomplete response is retried `retries` times
+        (default RETRIES). quiet=True: no retry and missing response logged at DEBUG only (pack scan)."""
 
         # Return code description dict
         desc = {
@@ -413,28 +415,40 @@ class MapleLeafBeaver:
             + MapleLeafBeaver.EOI
         )
         full_command = bytearray(command, "ascii")
-        log.debug(f"TX {device} {bytes(full_command)}")
-        t0 = time.monotonic()
-        try:
-            with serial.serial_for_url(device, baudrate) as s:
-                s.timeout = timeout
-                s.write_timeout = timeout
-                s.reset_input_buffer()
-                s.reset_output_buffer()
-                s.write(full_command)
-                # The response ends with CR (0x0D); the ASCII hex payload never contains one.
-                response_line = s.read_until(b"\r")
-        except Exception as e:
-            log.error(f"Serial error on {device}: {e}")
-            log.error(f"Command execution failed: {bytes(full_command)}")
-            return None
-        ms = (time.monotonic() - t0) * 1000
-        if not response_line:
-            (log.debug if quiet else log.warning)(f"No response after {ms:.0f} ms to {bytes(full_command)}")
-            return None
-        log.debug(f"RX {len(response_line)} bytes in {ms:.0f} ms: {bytes(response_line)}")
-        if not response_line.endswith(b"\r"):
-            log.error(f"Incomplete response (no CR): {bytes(response_line)}")
+        tries = 1 + (0 if quiet else (MapleLeafBeaver.RETRIES if retries is None else retries))
+        for attempt in range(1, tries + 1):
+            log.debug(f"TX {device} {bytes(full_command)}" + (f" (try {attempt}/{tries})" if attempt > 1 else ""))
+            t0 = time.monotonic()
+            try:
+                with serial.serial_for_url(device, baudrate) as s:
+                    s.timeout = timeout
+                    s.write_timeout = timeout
+                    s.reset_input_buffer()
+                    s.reset_output_buffer()
+                    s.write(full_command)
+                    # The response ends with CR (0x0D); the ASCII hex payload never contains one.
+                    response_line = s.read_until(b"\r")
+            except Exception as e:
+                log.error(f"Serial error on {device}: {e}")
+                log.error(f"Command execution failed: {bytes(full_command)}")
+                return None
+            ms = (time.monotonic() - t0) * 1000
+            if not response_line:
+                msg = f"No response after {ms:.0f} ms to {bytes(full_command)}"
+            elif not response_line.endswith(b"\r"):
+                msg = f"Incomplete response (no CR): {bytes(response_line)}"
+            else:
+                log.debug(f"RX {len(response_line)} bytes in {ms:.0f} ms: {bytes(response_line)}")
+                if attempt > 1:
+                    log.info(f"Response received on try {attempt}/{tries} for {bytes(full_command)}")
+                break
+            if quiet:
+                log.debug(msg)
+            elif attempt < tries:
+                log.info(msg + ", sending again")
+            else:
+                log.warning(msg + (f" (after {tries} tries)" if tries > 1 else ""))
+        else:
             return None
         try:
             rc = int(response_line[7:9], 16)
@@ -627,33 +641,46 @@ class MapleLeafBeaver:
         return frame + bytes([chk >> 8, chk & 0xFF, MapleLeafBeaver.TB_EOI])
 
     @staticmethod
-    def tb_snd_cmd(pack, cmd, data, device, baudrate, timeout=0.5, quiet=False):
+    def tb_snd_cmd(pack, cmd, data, device, baudrate, timeout=0.5, quiet=False, retries=None):
         """Send a Topband frame and return the response payload (bytes after STATUS),
-        or None on error. quiet=True logs a missing response at DEBUG level only."""
+        or None on error. A missing or incomplete response is retried `retries` times
+        (default RETRIES); an error status from the BMS is not.
+        quiet=True: no retry and missing response logged at DEBUG level only."""
         frame = MapleLeafBeaver.tb_frame(pack, cmd, data)
-        log.debug(f"TX {device} {frame.hex(' ')}")
-        t0 = time.monotonic()
-        try:
-            with serial.serial_for_url(device, baudrate) as s:
-                s.timeout = timeout
-                s.write_timeout = timeout
-                s.reset_input_buffer()
-                s.reset_output_buffer()
-                s.write(frame)
-                # Header: SOI ADR CMD LEN, then LEN bytes, then CHK_H CHK_L EOI
-                head = s.read(4)
-                if len(head) < 4:
-                    ms = (time.monotonic() - t0) * 1000
-                    (log.debug if quiet else log.warning)(f"No response after {ms:.0f} ms to {frame.hex(' ')}")
-                    return None
-                rest = s.read(head[3] + 3)
-                rsp = head + rest
-        except Exception as e:
-            log.error(f"Serial error on {device}: {e}")
-            return None
-        ms = (time.monotonic() - t0) * 1000
-        log.debug(f"RX {len(rsp)} bytes in {ms:.0f} ms: {rsp.hex(' ')}")
-        return MapleLeafBeaver.tb_decode(rsp, pack, cmd)
+        tries = 1 + (0 if quiet else (MapleLeafBeaver.RETRIES if retries is None else retries))
+        for attempt in range(1, tries + 1):
+            log.debug(f"TX {device} {frame.hex(' ')}" + (f" (try {attempt}/{tries})" if attempt > 1 else ""))
+            t0 = time.monotonic()
+            try:
+                with serial.serial_for_url(device, baudrate) as s:
+                    s.timeout = timeout
+                    s.write_timeout = timeout
+                    s.reset_input_buffer()
+                    s.reset_output_buffer()
+                    s.write(frame)
+                    # Header: SOI ADR CMD LEN, then LEN bytes, then CHK_H CHK_L EOI
+                    head = s.read(4)
+                    rsp = head + (s.read(head[3] + 3) if len(head) == 4 else b"")
+            except Exception as e:
+                log.error(f"Serial error on {device}: {e}")
+                return None
+            ms = (time.monotonic() - t0) * 1000
+            if len(head) < 4:
+                msg = f"No response after {ms:.0f} ms to {frame.hex(' ')}"
+            elif len(rsp) < head[3] + 7:
+                msg = f"Incomplete response after {ms:.0f} ms: {rsp.hex(' ')}"
+            else:
+                log.debug(f"RX {len(rsp)} bytes in {ms:.0f} ms: {rsp.hex(' ')}")
+                if attempt > 1:
+                    log.info(f"Response received on try {attempt}/{tries} for {frame.hex(' ')}")
+                return MapleLeafBeaver.tb_decode(rsp, pack, cmd)
+            if quiet:
+                log.debug(msg)
+            elif attempt < tries:
+                log.info(msg + ", sending again")
+            else:
+                log.warning(msg + (f" (after {tries} tries)" if tries > 1 else ""))
+        return None
 
     @staticmethod
     def tb_decode(rsp, pack, cmd):
