@@ -92,4 +92,32 @@ Drop.sent = 0
 assert M.snd_cmd("2100464 2E00200".replace(" ",""), "fake", 9600, quiet=True) is None and Drop.sent == 1  # no retry in scans
 serial.serial_for_url = Fake
 print("retry: OK")
+
+# 9) Corrupted frames are retried: answer to another command, then bad checksum
+class Corrupt(Fake):
+    sent = 0
+    def write(s, f):
+        Corrupt.sent += 1
+        Fake.write(s, f)
+        if Corrupt.sent == 1:
+            s.buf = H("ef 00 02 01 02 ff fb 16")          # seen on rasp02: a bit flip turned 03 into 02
+        elif Corrupt.sent == 3:
+            b = bytearray(s.buf); b[-2] ^= 1; s.buf = bytes(b)  # bad checksum
+serial.serial_for_url = Corrupt
+assert p.tb_read_registers(0, 181, 1) == [0x00FF] and Corrupt.sent == 2
+assert p.tb_read_registers(0, 181, 1) == [0x00FF] and Corrupt.sent == 4
+# Pylontech: return code 2 (BMS saw a corrupted frame) is retried, return code 4 is not
+def py(rc):
+    body = "210046" + rc + "0000"
+    return ("~" + body + M.checksum(body) + "\r").encode()
+class PyBus(Fake):
+    seq = []
+    def write(s, f): s.buf = PyBus.seq.pop(0)
+serial.serial_for_url = PyBus
+PyBus.seq = [py("02"), py("00")]
+assert M.snd_cmd("21004642E00200", "fake", 9600) is not None and PyBus.seq == []
+PyBus.seq = [py("04"), py("00")]
+assert M.snd_cmd("21004642E00200", "fake", 9600) is None and len(PyBus.seq) == 1
+serial.serial_for_url = Fake
+print("corrupted frames: OK")
 print("ALL TESTS PASSED")

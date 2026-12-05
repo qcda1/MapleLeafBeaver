@@ -64,7 +64,7 @@ class MapleLeafBeaver:
     EOI = "\r"  # End Of Information
 
     NBPACK = 15  # Highest pack address accepted (the BMS supports addresses 0x00 to 0x0F)
-    RETRIES = 1  # A command left without a (complete) response is sent again this many times
+    RETRIES = 1  # A command left without a valid response is sent again this many times
 
     # ------------------------------------------------------------------
     # Topband binary protocol (second protocol spoken by the BMS)
@@ -392,8 +392,9 @@ class MapleLeafBeaver:
     @staticmethod
     def snd_cmd(command, device, baudrate, timeout=0.5, quiet=False, retries=None):
         """Send a Pylontech (YD1363) frame to the BMS and return the raw response (bytes),
-        or None on error. A missing or incomplete response is retried `retries` times
-        (default RETRIES). quiet=True: no retry and missing response logged at DEBUG only (pack scan)."""
+        or None on error. A missing, incomplete or corrupted response (bad checksum, or return
+        code 2/3: the BMS received a corrupted frame) is retried `retries` times (default RETRIES).
+        quiet=True: no retry and missing response logged at DEBUG only (pack scan)."""
 
         # Return code description dict
         desc = {
@@ -437,6 +438,10 @@ class MapleLeafBeaver:
                 msg = f"No response after {ms:.0f} ms to {bytes(full_command)}"
             elif not response_line.endswith(b"\r"):
                 msg = f"Incomplete response (no CR): {bytes(response_line)}"
+            elif not MapleLeafBeaver.response_ok(response_line):
+                msg = f"Corrupted response (checksum): {bytes(response_line)}"
+            elif response_line[7:9] in (b"02", b"03"):
+                msg = f"BMS received a corrupted frame (return code {int(response_line[7:9], 16)}) for {bytes(full_command)}"
             else:
                 log.debug(f"RX {len(response_line)} bytes in {ms:.0f} ms: {bytes(response_line)}")
                 if attempt > 1:
@@ -460,6 +465,15 @@ class MapleLeafBeaver:
             return None
         return response_line
 
+
+    @staticmethod
+    def response_ok(response_line):
+        """Check the checksum of a Pylontech response: ~ ... CHKSUM(4 hex) CR."""
+        try:
+            body = response_line[1:-5].decode("ascii")
+            return MapleLeafBeaver.checksum(body) == response_line[-5:-1].decode("ascii").upper()
+        except (UnicodeDecodeError, ValueError):
+            return False
 
     # Fonction pour calculer la valeur du checksum
     @staticmethod
@@ -643,8 +657,8 @@ class MapleLeafBeaver:
     @staticmethod
     def tb_snd_cmd(pack, cmd, data, device, baudrate, timeout=0.5, quiet=False, retries=None):
         """Send a Topband frame and return the response payload (bytes after STATUS),
-        or None on error. A missing or incomplete response is retried `retries` times
-        (default RETRIES); an error status from the BMS is not.
+        or None on error. A missing, incomplete or corrupted response (bad checksum, wrong address
+        or command) is retried `retries` times (default RETRIES); an error status from the BMS is not.
         quiet=True: no retry and missing response logged at DEBUG level only."""
         frame = MapleLeafBeaver.tb_frame(pack, cmd, data)
         tries = 1 + (0 if quiet else (MapleLeafBeaver.RETRIES if retries is None else retries))
@@ -669,6 +683,10 @@ class MapleLeafBeaver:
                 msg = f"No response after {ms:.0f} ms to {frame.hex(' ')}"
             elif len(rsp) < head[3] + 7:
                 msg = f"Incomplete response after {ms:.0f} ms: {rsp.hex(' ')}"
+            elif rsp[1] != pack or rsp[2] != cmd:
+                msg = f"Response to another address/command (corrupted frame): {rsp.hex(' ')}"
+            elif MapleLeafBeaver.tb_checksum(rsp[:-3]) != rsp[-3] * 256 + rsp[-2]:
+                msg = f"Corrupted response (checksum): {rsp.hex(' ')}"
             else:
                 log.debug(f"RX {len(rsp)} bytes in {ms:.0f} ms: {rsp.hex(' ')}")
                 if attempt > 1:
