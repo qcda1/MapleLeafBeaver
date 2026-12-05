@@ -26,7 +26,7 @@ The response carries a status byte (00 = OK) before its data.
 
 Available functions:
 
-Pack number is a 2 digit hex str from '00' to '0F'.
+Pack number is an int from 0 to 15.
 
 - `get_device_info(pack)`: Get identification strings (serial numbers, manufacturers, manufacture date)
    with the Topband command BDH. Returns a dict with timestamp added as first keyed item.
@@ -69,9 +69,7 @@ exact line where it was emitted, also when the module is called from another pro
 
 ## MapleLeafBeaver usage and example
 
-Although it runs well, the module require some additional work with the logging function... I still need to understand the workings of loggers when used in classes... Still, logging works for errors but the line number where the error occured is wrong...
-
-By default, the module can be called as is with a main routine that will print battary data for a bank of four batteries. For a different configuration you can modify the code in accordance to the number of batteries you have in your bank. Note that a future release will automatically determine the configuration.
+As a start, the module can be called as is with a main routine that will print battary data for your battery or all of your multi-battery bank.
 
 The functions return battery data in the form of a Python dict with a timestamp. From there, you can do pretty much what you want to process the data.
 You will need pprint (Pretty Print) module to run the sameple. Just pip install it.
@@ -90,124 +88,196 @@ sample.py
 
     p = MapleLeafBeaver("/dev/ttyUSB2", 9600)
 
-    pp(p.get_system_parameters("00"))
+    pp(p.get_system_parameters(0))
 
-    pp(p.get_values("00"))
-
-
-#### Example of running MapleLeafBeaver.py as is from the command line and on a battery bank of four packs:
-
-    pi@rasp02:~/MapleLeafBeaver $ python MapleLeafBeaver.py
+    pp(p.get_values(0))
 
 
-    Key                            P0                        P1                        P2                        P3                       
-    ================================================================================================================================
-    dtm                            2025-04-02 09:54:02       2025-04-02 09:54:02       2025-04-02 09:54:02       2025-04-02 09:54:03      
-    NPack                          0                         1                         2                         3                        
-    UnitCellVoltage                29.5                      29.5                      29.5                      29.5                     
-    UnitCellLowVoltageThreshold    27.0                      27.0                      27.0                      27.0                     
-    UnitCellUnderVoltageThreshold  33.51                     33.51                     33.51                     33.51                    
-    ChargeUpperLimitTemperature    -11.0                     -11.0                     -11.0                     -11.0                    
-    ChargeLowerLimitTemperature    -11.0                     -11.0                     -11.0                     -11.0                    
-    ChargeLowerLimitCurrent        120.0                     120.0                     120.0                     120.0                    
-    UpperLimitOfTotalVoltage       57.6                      57.6                      57.6                      57.6                     
-    LowerLimitOfTotalVoltage       49.0                      49.0                      49.0                      49.0                     
-    UnderVoltageOfTotalVoltage     44.8                      44.8                      44.8                      44.8                     
-    DischargeUpperLimitTemperature 65.0                      65.0                      65.0                      65.0                     
-    DischargeLowerLimitTemperature 216.9                     216.9                     216.9                     216.9                    
-    DischargeLowerLimitCurrent     49.0                      49.0                      49.0                      49.0                     
+#### Example of running MapleLeafBeaver.py as is from the command line and on a battery bank of five packs:
 
+```
+~/MapleLeafBeaver $ python MapleLeafBeaver.py
+5 pack(s) found on /dev/ttyUSB2: 0, 1, 2, 3, 4
 
-    Key        P0                   P1                   P2                   P3                  
-    =============================================================================================
-    dtm        2025-04-02 09:54:03  2025-04-02 09:54:03  2025-04-02 09:54:03  2025-04-02 09:54:04 
-    NPack      0                    1                    2                    3                   
-    NbCell     16                   16                   16                   16                  
-    VCell1     3454                 3454                 3465                 3468                
-    VCell2     3455                 3469                 3467                 3467                
-    VCell3     3455                 3467                 3466                 3472                
-    VCell4     3475                 3469                 3467                 3467                
-    VCell5     3468                 3465                 3466                 3468                
-    VCell6     3467                 3456                 3466                 3472                
-    VCell7     3455                 3466                 3464                 3471                
-    VCell8     3462                 3463                 3467                 3471                
-    VCell9     3464                 3467                 3444                 3471                
-    VCell10    3475                 3475                 3467                 3468                
-    VCell11    3475                 3472                 3469                 3469                
-    VCell12    3476                 3472                 3454                 3472                
-    VCell13    3468                 3469                 3469                 3473                
-    VCell14    3452                 3462                 3469                 3469                
-    VCell15    3471                 3469                 3468                 3435                
-    VCell16    3476                 3469                 3469                 3471                
-    VTot       55.448               55.464               55.437               55.484              
-    NbT        7                    7                    7                    7                   
-    T1         12.4                 12.9                 12.3                 12.6                
-    T2         12.4                 12.5                 12.7                 12.7                
-    T3         12.7                 12.9                 12.7                 13.0                
-    T4         12.6                 13.2                 13.1                 13.1                
-    T5         14.4                 14.1                 13.9                 14.2                
-    T6         13.9                 14.1                 13.8                 14.3                
-    T7         13.5                 13.6                 13.4                 13.6                
-    Current    0.0                  0.0                  0.0                  0.0                 
-    BatVolt    55.41                55.39                55.44                55.43               
-    RemCap     100.0                99.98                100.0                99.99               
-    CapInd     4                    4                    4                    4                   
-    TotCap     100.0                100.0                100.0                100.0               
-    NbCycles   24                   25                   24                   27                  
-    RemCapR    100                  99                   100                  99                  
-    SOH        100                  100                  100                  100                 
+Key                    P0                      P1                      P2                      P3                      P4                      
+===============================================================================================================================================
+dtm                    2026-12-04 19:11:12     2026-12-04 19:11:12     2026-12-04 19:11:13     2026-12-04 19:11:13     2026-12-04 19:11:13     
+NPack                  0                       1                       2                       3                       4                       
+BmsSerialNumber        50997558 2405020159     50997558 2405020159     50997558 2405020159     50997558 2405020159     50997558 2405020159     
+PackSerialNumber       510189420183            510189420183            510189420183            510189420183            510189420183            
+ManufactureDate        20240702                20240702                20240702                20240702                20240702                
+BmsManufacturer        BMS4500099220000SZTB    BMS4500099220000SZTB    BMS4500099220000SZTB    BMS4500099220000SZTB    BMS4500099220000SZTB    
+BatteryManufacturer    LithiumSEBMS   0000     LithiumSEBMS   0000     LithiumSEBMS   0000     LithiumSEBMS   0000     LithiumSEBMS   0000     
 
+Key                                                Unit  P0                   P1                   P2                   P3                   P4                   
+==================================================================================================================================================================
+dtm                                                      2026-12-04 19:11:14  2026-12-04 19:11:15  2026-12-04 19:11:15  2026-12-04 19:11:16  2026-12-04 19:11:17  
+NPack                                                    0                    1                    2                    3                    4                    
+BatteryEqualizationBoostChargeVoltage              mV    3600                 3600                 3600                 3600                 3600                 
+BatteryFloatChargeVoltage                          mV    3400                 3400                 3400                 3400                 3400                 
+CellOvervoltageAlarm                               mV    3600                 3600                 3600                 3600                 3600                 
+CellOvervoltageAlarmRecovery                       mV    3450                 3450                 3450                 3450                 3450                 
+CellOvervoltageProtection                          mV    3650                 3650                 3650                 3650                 3650                 
+CellOvervoltageProtectionRecovery                  mV    3450                 3450                 3450                 3450                 3450                 
+CellOvervoltageProtectionDelay                     s     3.0                  3.0                  3.0                  3.0                  3.0                  
+PackOvervoltageAlarm                               V     57.0                 57.0                 57.0                 57.0                 57.0                 
+PackOvervoltageAlarmRecovery                       V     56.0                 56.0                 56.0                 56.0                 56.0                 
+PackOvervoltageProtection                          V     57.6                 57.6                 57.6                 57.6                 57.6                 
+PackOvervoltageProtectionRecovery                  V     56.0                 56.0                 56.0                 56.0                 56.0                 
+PackOvervoltageProtectionDelay                     s     1.0                  1.0                  1.0                  1.0                  1.0                  
+CellUndervoltageAlarm                              mV    2950                 2950                 2950                 2950                 2950                 
+CellUndervoltageAlarmRecovery                      mV    3200                 3200                 3200                 3200                 3200                 
+CellUndervoltageProtection                         mV    2700                 2700                 2700                 2700                 2700                 
+CellUndervoltageProtectionRecovery                 mV    3200                 3200                 3200                 3200                 3200                 
+CellUndervoltageProtectionDelay                    s     3.0                  3.0                  3.0                  3.0                  3.0                  
+PackUndervoltageAlarm                              V     49.0                 49.0                 49.0                 49.0                 49.0                 
+PackUndervoltageAlarmRecovery                      V     51.2                 51.2                 51.2                 51.2                 51.2                 
+PackUndervoltageProtection                         V     44.8                 44.8                 44.8                 44.8                 44.8                 
+PackUndervoltageProtectionRecovery                 V     51.2                 51.2                 51.2                 51.2                 51.2                 
+PackUndervoltageProtectionDelay                    s     1.0                  1.0                  1.0                  1.0                  1.0                  
+ChargeOvercurrentAlarm                             A     110.0                110.0                110.0                110.0                110.0                
+ChargeOvercurrentAlarmRecovery                     A     110.0                110.0                110.0                110.0                110.0                
+ChargeOvercurrentProtection1                       A     120.0                120.0                120.0                120.0                120.0                
+ChargeOvercurrentProtection1Delay                  s     15.0                 15.0                 15.0                 15.0                 15.0                 
+DischargeOvercurrentAlarm                          A     110.0                110.0                110.0                110.0                110.0                
+DischargeOvercurrentAlarmRecovery                  A     110.0                110.0                110.0                110.0                110.0                
+DischargeOvercurrentProtection1                    A     120.0                120.0                120.0                120.0                120.0                
+DischargeOvercurrentProtection1Delay               s     15.0                 15.0                 15.0                 15.0                 15.0                 
+DischargeOvercurrentProtection2                    A     205.0                205.0                205.0                205.0                205.0                
+DischargeOvercurrentProtection2Delay               ms    1000                 1000                 1000                 1000                 1000                 
+CellChargeUnderTemperatureAlarm                    °C    -8.0                 -8.0                 -8.0                 -8.0                 -8.0                 
+CellChargeUnderTemperatureAlarmRecovery            °C    -5.0                 -5.0                 -5.0                 -5.0                 -5.0                 
+CellChargeUnderTemperatureProtection               °C    -11.0                -11.0                -11.0                -11.0                -11.0                
+CellChargeUnderTemperatureProtectionRecovery       °C    -5.0                 -5.0                 -5.0                 -5.0                 -5.0                 
+CellChargeUnderTemperatureProtectionDelay          s     4.0                  4.0                  4.0                  4.0                  4.0                  
+CellChargeOverTemperatureAlarm                     °C    60.0                 60.0                 60.0                 60.0                 60.0                 
+CellChargeOverTemperatureAlarmRecovery             °C    50.0                 50.0                 50.0                 50.0                 50.0                 
+CellChargeOverTemperatureProtection                °C    62.0                 62.0                 62.0                 62.0                 62.0                 
+CellChargeOverTemperatureProtectionRecovery        °C    50.0                 50.0                 50.0                 50.0                 50.0                 
+CellChargeOverTemperatureProtectionDelay           s     4.0                  4.0                  4.0                  4.0                  4.0                  
+CellDischargeUnderTemperatureAlarm                 °C    -15.0                -15.0                -15.0                -15.0                -15.0                
+CellDischargeUnderTemperatureAlarmRecovery         °C    -10.0                -10.0                -10.0                -10.0                -10.0                
+CellDischargeUnderTemperatureProtection            °C    -20.0                -20.0                -20.0                -20.0                -20.0                
+CellDischargeUnderTemperatureProtectionRecovery    °C    -10.0                -10.0                -10.0                -10.0                -10.0                
+CellDischargeUnderTemperatureProtectionDelay       s     4.0                  4.0                  4.0                  4.0                  4.0                  
+CellDischargeOverTemperatureAlarm                  °C    60.0                 60.0                 60.0                 60.0                 60.0                 
+CellDischargeOverTemperatureAlarmRecovery          °C    50.0                 50.0                 50.0                 50.0                 50.0                 
+CellDischargeOverTemperatureProtection             °C    65.0                 65.0                 65.0                 65.0                 65.0                 
+CellDischargeOverTemperatureProtectionRecovery     °C    50.0                 50.0                 50.0                 50.0                 50.0                 
+CellDischargeOverTemperatureProtectionDelay        s     4.0                  4.0                  4.0                  4.0                  4.0                  
+AmbientChargeUnderTemperatureAlarm                 °C    -15.0                -15.0                -15.0                -15.0                -15.0                
+AmbientChargeUnderTemperatureAlarmRecovery         °C    -10.0                -10.0                -10.0                -10.0                -10.0                
+AmbientChargeUnderTemperatureProtection            °C    -20.0                -20.0                -20.0                -20.0                -20.0                
+AmbientChargeUnderTemperatureProtectionRecovery    °C    -10.0                -10.0                -10.0                -10.0                -10.0                
+AmbientChargeUnderTemperatureProtectionDelay       s     4.0                  4.0                  4.0                  4.0                  4.0                  
+AmbientChargeOverTemperatureAlarm                  °C    60.0                 60.0                 60.0                 60.0                 60.0                 
+AmbientChargeOverTemperatureAlarmRecovery          °C    50.0                 50.0                 50.0                 50.0                 50.0                 
+AmbientChargeOverTemperatureProtection             °C    65.0                 65.0                 65.0                 65.0                 65.0                 
+AmbientChargeOverTemperatureProtectionRecovery     °C    50.0                 50.0                 50.0                 50.0                 50.0                 
+AmbientChargeOverTemperatureProtectionDelay        s     4.0                  4.0                  4.0                  4.0                  4.0                  
+AmbientDischargeUnderTemperatureAlarm              °C    -15.0                -15.0                -15.0                -15.0                -15.0                
+AmbientDischargeUnderTemperatureAlarmRecovery      °C    -10.0                -10.0                -10.0                -10.0                -10.0                
+AmbientDischargeUnderTemperatureProtection         °C    -20.0                -20.0                -20.0                -20.0                -20.0                
+AmbientDischargeUnderTemperatureProtectionRecovery °C    -10.0                -10.0                -10.0                -10.0                -10.0                
+AmbientDischargeUnderTemperatureProtectionDelay    s     4.0                  4.0                  4.0                  4.0                  4.0                  
+AmbientDischargeOverTemperatureAlarm               °C    60.0                 60.0                 60.0                 60.0                 60.0                 
+AmbientDischargeOverTemperatureAlarmRecovery       °C    50.0                 50.0                 50.0                 50.0                 50.0                 
+AmbientDischargeOverTemperatureProtection          °C    65.0                 65.0                 65.0                 65.0                 65.0                 
+AmbientDischargeOverTemperatureProtectionRecovery  °C    50.0                 50.0                 50.0                 50.0                 50.0                 
+AmbientDischargeOverTemperatureProtectionDelay     s     4.0                  4.0                  4.0                  4.0                  4.0                  
+MosfetOverTemperatureAlarm                         °C    100.0                100.0                100.0                100.0                100.0                
+MosfetOverTemperatureAlarmRecovery                 °C    100.0                100.0                100.0                100.0                100.0                
+MosfetOverTemperatureProtection                    °C    110.0                110.0                110.0                110.0                110.0                
+MosfetOverTemperatureProtectionRecovery            °C    100.0                100.0                100.0                100.0                100.0                
+MosfetOverTemperatureProtectionDelay               s     4.0                  4.0                  4.0                  4.0                  4.0                  
+BalancingStartVoltage                              mV    3350                 3350                 3350                 3350                 3350                 
+BalancingStopVoltage                               mV    3340                 3340                 3340                 3340                 3340                 
+BalancingStartVoltageDifference                    mV    40                   40                   40                   40                   40                   
+BalancingStopVoltageDifference                     mV    20                   20                   20                   20                   20                   
+BalancingOverTemperatureAlarm                      °C    55.0                 55.0                 55.0                 55.0                 55.0                 
+BalancingOverTemperatureAlarmRecovery              °C    50.0                 50.0                 50.0                 50.0                 50.0                 
+BalancingOverTemperatureProtection                 °C    55.0                 55.0                 55.0                 55.0                 55.0                 
+BalancingOverTemperatureProtectionRecovery         °C    50.0                 50.0                 50.0                 50.0                 50.0                 
+BalancingOverTemperatureProtectionDelay            s     1.0                  1.0                  1.0                  1.0                  1.0                  
+HeaterOnTemperature                                °C    0.0                  0.0                  0.0                  0.0                  0.0                  
+HeaterOffTemperature                               °C    20.0                 20.0                 20.0                 20.0                 20.0                 
+HeaterChargeEnableVoltage                          V     41.6                 41.6                 41.6                 41.6                 41.6                 
+ChargeMosfetFailureCellVoltage                     mV    4000                 4000                 4000                 4000                 4000                 
+DischargeMosfetFailureCellVoltage                  mV    1000                 1000                 1000                 1000                 1000                 
+ChargeMosfetFailurePackVoltage                     V     64.0                 64.0                 64.0                 64.0                 64.0                 
+DischargeMosfetFailurePackVoltage                  V     24.0                 24.0                 24.0                 24.0                 24.0                 
+SmartIntermittentChargeCapacity                    %     95                   95                   95                   95                   95                   
+LowCapacityAlarm                                   %     10                   10                   10                   10                   10                   
+LowCapacityAlarmRecovery                           %     30                   30                   30                   30                   30                   
+CellFailureVoltageDifference                       mV    800                  800                  800                  800                  800                  
+CellFailureVoltageDifferenceRecovery               mV    400                  400                  400                  400                  400                  
+DesignCapacity                                     Ah    100.0                100.0                100.0                100.0                100.0                
+SelfDischargeRate                                  mA    None                 None                 None                 None                 None                 
+DischargeOvercurrentProtection2OrRealCapacity      A or Ah100.0                100.0                100.0                100.0                100.0                
+DischargeOvercurrentProtection2Delay2              ms    None                 None                 None                 None                 None                 
+ChargeOvercurrentProtection2                       A     150.0                150.0                150.0                150.0                150.0                
+ChargeOvercurrentProtection2Delay                  ms    500                  500                  500                  500                  500                  
+FunctionConfig1                                          0x39F5               0x39F5               0x39F5               0x39F5               0x39F5               
+FunctionConfig2                                          0x0078               0x0078               0x0078               0x0078               0x0078               
+ProtectionConfig1                                        0xFFFF               0xFFFF               0xFFFF               0xFFFF               0xFFFF               
+ProtectionConfig2                                        0xFFFF               0xFFFF               0xFFFF               0xFFFF               0xFFFF               
+AlarmConfig1                                             0xFFFF               0xFFFF               0xFFFF               0xFFFF               0xFFFF               
+AlarmConfig2                                             0xFFFF               0xFFFF               0xFFFF               0xFFFF               0xFFFF               
+IdleSleepDelay                                           5760                 5760                 5760                 5760                 5760                 
+ChargeCurrentLimit                                 mA    10000                10000                10000                10000                10000                
+HistoryLogInterval                                 s     7200                 7200                 7200                 7200                 7200                 
+HistoryLogStartTimeYearMonth                             24-08                24-08                24-08                24-08                24-08                
+HistoryLogStartTimeDayHour                               08-08                08-08                08-08                08-08                08-08                
+HistoryLogStartTimeMinSec                                08-08                08-08                08-08                08-08                08-08                
+HistoryLogStopTimeYearMonth                              24-08                24-08                24-08                24-08                24-08                
+HistoryLogStopTimeDayHour                                08-08                08-08                08-08                08-08                08-08                
+HistoryLogStopTimeMinSec                                 08-08                08-08                08-08                08-08                08-08                
+DischargeProtectionReleaseInterval                 s     180                  180                  180                  180                  180                  
+DischargeProtectionAutoRecoveryCount                     5                    5                    5                    5                    5                    
+ChargeProtectionReleaseInterval                    s     180                  180                  180                  180                  180                  
+ChargeProtectionAutoRecoveryCount                        5                    5                    5                    5                    5                    
+ShortCircuitProtectionReleaseInterval              min   3                    3                    3                    3                    3                    
+ShortCircuitProtectionAutoRecoveryCount                  4                    4                    4                    4                    4                    
+ChargeCurrentLimitReleaseInterval                  min   38                   38                   38                   38                   38                   
+CellConfigCount                                          65535                65535                65535                65535                65535                
+NtcConfigSensorMask                                      255                  255                  255                  255                  255                  
 
-#### Example of running sample.py from a Raspberry Pi connected to my battery bank and inquiry first battery at address 00:
-
-    pi@rasp02:~/MapleLeafBeaver $ python sample1.py
-    {'dtm': '2025-04-02 09:44:18',
-    'NPack': 0,
-    'UnitCellVoltage': 29.5,
-    'UnitCellLowVoltageThreshold': 27.0,
-    'UnitCellUnderVoltageThreshold': 33.51,
-    'ChargeUpperLimitTemperature': -11.0,
-    'ChargeLowerLimitTemperature': -11.0,
-    'ChargeLowerLimitCurrent': 120.0,
-    'UpperLimitOfTotalVoltage': 57.6,
-    'LowerLimitOfTotalVoltage': 49.0,
-    'UnderVoltageOfTotalVoltage': 44.8,
-    'DischargeUpperLimitTemperature': 65.0,
-    'DischargeLowerLimitTemperature': 216.9,
-    'DischargeLowerLimitCurrent': 49.0}
-    {'dtm': '2025-04-02 09:44:18',
-    'NPack': 0,
-    'NbCell': 16,
-    'VCell1': 3455,
-    'VCell2': 3456,
-    'VCell3': 3456,
-    'VCell4': 3475,
-    'VCell5': 3468,
-    'VCell6': 3467,
-    'VCell7': 3456,
-    'VCell8': 3462,
-    'VCell9': 3465,
-    'VCell10': 3475,
-    'VCell11': 3474,
-    'VCell12': 3476,
-    'VCell13': 3468,
-    'VCell14': 3453,
-    'VCell15': 3471,
-    'VCell16': 3476,
-    'VTot': 55.453,
-    'NbT': 7,
-    'T1': 12.4,
-    'T2': 12.4,
-    'T3': 12.8,
-    'T4': 12.6,
-    'T5': 14.4,
-    'T6': 13.9,
-    'T7': 13.5,
-    'Current': 0.0,
-    'BatVolt': 55.41,
-    'RemCap': 100.0,
-    'CapInd': 4,
-    'TotCap': 100.0,
-    'NbCycles': 24,
-    'RemCapR': 100,
-    'SOH': 100}
+Key        P0                   P1                   P2                   P3                   P4                   
+====================================================================================================================
+dtm        2026-12-04 19:11:18  2026-12-04 19:11:18  2026-12-04 19:11:18  2026-12-04 19:11:19  2026-12-04 19:11:19  
+NPack      0                    1                    2                    3                    4                    
+NbCell     16                   16                   16                   16                   16                   
+VCell1     3306                 3302                 3306                 3298                 3311                 
+VCell2     3304                 3311                 3305                 3301                 3300                 
+VCell3     3303                 3303                 3305                 3313                 3300                 
+VCell4     3308                 3302                 3305                 3310                 3307                 
+VCell5     3302                 3305                 3310                 3305                 3309                 
+VCell6     3310                 3303                 3304                 3307                 3304                 
+VCell7     3313                 3307                 3304                 3305                 3301                 
+VCell8     3310                 3310                 3304                 3312                 3306                 
+VCell9     3303                 3305                 3304                 3309                 3303                 
+VCell10    3303                 3298                 3304                 3302                 3306                 
+VCell11    3307                 3308                 3307                 3309                 3302                 
+VCell12    3302                 3302                 3306                 3311                 3307                 
+VCell13    3304                 3314                 3306                 3299                 3304                 
+VCell14    3307                 3308                 3306                 3308                 3303                 
+VCell15    3299                 3305                 3307                 3301                 3309                 
+VCell16    3307                 3306                 3307                 3314                 3311                 
+VTot       52.888               52.889               52.89                52.904               52.883               
+NbT        7                    7                    7                    7                    7                    
+T1         14.5                 15.0                 14.6                 14.9                 15.4                 
+T2         14.4                 14.4                 14.8                 14.8                 15.2                 
+T3         15.6                 15.6                 15.5                 15.8                 16.0                 
+T4         15.2                 15.6                 15.6                 15.7                 16.2                 
+T5         18.8                 18.4                 18.4                 18.2                 18.9                 
+T6         18.2                 18.3                 18.2                 18.4                 18.9                 
+T7         17.6                 17.5                 17.5                 17.6                 18.1                 
+Current    -1.11                -1.24                -1.17                -1.26                -0.93                
+BatVolt    52.85                52.82                52.9                 52.85                52.81                
+RemCap     84.97                74.0                 80.22                66.91                66.9                 
+CapInd     4                    4                    4                    4                    4                    
+TotCap     100.0                100.0                100.0                100.0                100.0                
+NbCycles   94                   105                  100                  110                  46                   
+RemCapR    85                   74                   80                   66                   66                   
+SOH        100                  99                   99                   99                   100        
+```
