@@ -24,6 +24,12 @@ Shenzhen Topband, speaks **two** protocols on the same RS485 (or CAN) link:
 Topband frame: `EF ADR CMD LEN DATA CHK_H CHK_L 16`, with `CHK = 0x10000 - sum(ADR..DATA)`.
 The response carries a status byte (00 = OK) before its data.
 
+**In a daisy chain (Link IN/OUT), only the master (address 0) really answers the Topband commands.**
+It answers reads sent to addresses 1-4 (identification, parameters, history) with its own data, and
+writes to those addresses get no answer. The Pylontech values and alarms (42H/44H) are truly per pack.
+A pack connected alone is address 0: to read or write a slave pack's identification, connect to it alone
+and use pack 0, e.g. `MapleLeafBeaver.py --last 0 --set-info 0 PackSerialNumber CCW20240605010171`.
+
 ## Available functions:
 
 Pack number is an int from 0 to 15.

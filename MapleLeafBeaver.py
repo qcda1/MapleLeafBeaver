@@ -755,6 +755,7 @@ class MapleLeafBeaver:
     def get_parameters(self, pack, block=16):
         """Get BMS parameters (protection thresholds, delays, balancing, heater, configuration)
         with the Topband command 83H. Replaces the unreliable Pylontech 47H.
+        In a daisy chain only the master (address 0) answers for real: at addresses 1-4 it returns its own data.
         pack: pack number, int from 0 to 15.
         Registers are read in blocks of contiguous registers; a block that fails is
         retried one register at a time, as the vendor tool does.
@@ -805,6 +806,8 @@ class MapleLeafBeaver:
     def get_device_info(self, pack):
         """Get identification strings (serial numbers, manufacturers, manufacture date)
         with the Topband command BDH.
+        In a daisy chain only the master (address 0) answers for real: at addresses 1-4 it returns
+        its own data. Connect to a pack alone (address 0) to read it.
         pack: pack number, int from 0 to 15.
         Returns a dict with timestamp added as first keyed item.
         """
@@ -1194,12 +1197,15 @@ if __name__ == "__main__":
     if not packs:
         raise SystemExit(1)
 
-    # Identification (Topband BDH)
-    print_table([p.get_device_info(a) for a in packs], key_width=22, col_width=24)
-
-    # Parameters (Topband 83H)
-    units = {k: u for k, u, d in MapleLeafBeaver.TB_PARAMS.values()}
-    print_table([p.get_parameters(a) for a in packs], units=units, key_width=50, col_width=11)
+    # Identification (Topband BDH) and parameters (Topband 83H): in a daisy chain only the master
+    # (address 0) really answers Topband commands; for addresses 1-4 it answers with its own data.
+    # An isolated pack is address 0. So read them from pack 0 only.
+    if 0 in packs:
+        if len(packs) > 1:
+            print("Identification and parameters: master pack 0 only (the other packs cannot be read in a chain)")
+        print_table([p.get_device_info(0)], key_width=22, col_width=24)
+        units = {k: u for k, u, d in MapleLeafBeaver.TB_PARAMS.values()}
+        print_table([p.get_parameters(0)], units=units, key_width=50, col_width=11)
 
     # Live values (Pylontech 42H)
     print_table([p.get_values(a) for a in packs], key_width=10, col_width=21)
