@@ -148,4 +148,27 @@ assert not p.set_device_info(1, "ManufactureDate", "2024-07-02") and not p.set_d
 assert not p.set_device_info(16, "PackSerialNumber", "A")
 serial.serial_for_url = Fake
 print("set_device_info: OK")
+
+# 11) Write refused (no answer) until the write unlock has been done
+class Locked(Mem):
+    unlocked = False
+    def write(s, f):
+        f = bytes(f); Mem.frames.append(f)
+        if f[2] == 0xFF:
+            if f[4] == 0x55:
+                data = bytes([0, 1, 2, 3, 4])                   # challenge 01 02 03 04
+            else:
+                Locked.unlocked = f[5:7] == bytes([0, M.unlock_answer(bytes([1, 2, 3, 4]))])
+                data = bytes([0 if Locked.unlocked else 1])
+            fr = bytes([0xEF, f[1], 0xFF, len(data)]) + data; c = M.tb_checksum(fr); s.buf = fr + bytes([c >> 8, c & 255, 0x16])
+        elif f[2] == 0xBC and not Locked.unlocked:
+            s.buf = b""                                          # ignored while locked
+        else:
+            Mem.write(s, f)
+serial.serial_for_url = Locked
+Mem.store.clear(); Mem.frames.clear()
+assert p.set_device_info(1, "PackSerialNumber", "CCW20240605010175") and Locked.unlocked
+assert M.unlock_answer(bytes([1, 2, 3, 4])) == M._crc8(0x31, bytes([1, 2, 3, 4])) and M.unlock_answer(bytes([2, 2])) == 0xFC
+serial.serial_for_url = Fake
+print("unlock: OK")
 print("ALL TESTS PASSED")

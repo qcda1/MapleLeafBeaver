@@ -79,6 +79,7 @@ class MapleLeafBeaver:
     TB_GET_PARAM = 0x83  # Read 16 bit parameter registers
     TB_GET_BYTE = 0xBD  # Read byte (ASCII) areas
     TB_SET_BYTE = 0xBC  # Write byte (ASCII) areas: only used by set_device_info()
+    TB_UNLOCK = 0xFF  # Write unlock: challenge (55H), then answer (AAH + 2 bytes). Some BMS models need it.
 
     # Parameter registers read with TB_GET_PARAM.
     # register: (key, unit, decoding)
@@ -825,12 +826,64 @@ class MapleLeafBeaver:
         log.debug(f"get_device_info pack {pack}: {sum(v is not None for v in BD.values()) - 2}/{len(self.TB_INFO)} fields")
         return BD
 
-    def set_device_info(self, pack, field, text, verify=True):
+    @staticmethod
+    def _crc8(poly, buf):
+        b3 = 0
+        for x in buf:
+            b3 ^= x
+            for _ in range(8):
+                b3 = ((b3 << 1) ^ poly) & 0xFF if b3 & 0x80 else (b3 << 1) & 0xFF
+        return b3
+
+    @staticmethod
+    def _crc16_swapped(buf):
+        crc = 0xFFFF
+        for x in buf:
+            crc ^= x
+            for _ in range(8):
+                crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
+        return (crc & 0xFF) * 256 + (crc >> 8)
+
+    @staticmethod
+    def unlock_answer(challenge):
+        """Answer to the write-unlock challenge, as computed by the vendor tool (EnableWrite):
+        the algorithm depends on the sum of the challenge bytes modulo 5."""
+        k = sum(challenge) % 5
+        if k == 0:
+            return MapleLeafBeaver._crc8(0x31, challenge)
+        if k == 1:
+            return MapleLeafBeaver._crc8(0x07, challenge)
+        if k == 2:
+            return MapleLeafBeaver._crc8(0x5E, challenge)
+        if k == 3:
+            return MapleLeafBeaver._crc16_swapped(challenge)
+        return (0x10000 - sum(challenge)) & 0xFF
+
+    def unlock(self, pack):
+        """Write unlock (Topband FFH): ask for a challenge, then send the answer. Returns True if accepted."""
+        payload = MapleLeafBeaver.tb_snd_cmd(pack, self.TB_UNLOCK, bytes([0x55]), self.device, self.baudrate)
+        if payload is None:
+            log.warning(f"unlock: pack {pack} did not answer the unlock challenge request")
+            return False
+        code = MapleLeafBeaver.unlock_answer(payload)
+        log.debug(f"unlock: pack {pack} challenge {payload.hex(' ')} -> answer {code:04X}")
+        ok = MapleLeafBeaver.tb_snd_cmd(pack, self.TB_UNLOCK, bytes([0xAA, code >> 8, code & 0xFF]),
+                                        self.device, self.baudrate) is not None
+        log.info(f"unlock: pack {pack} {'unlocked' if ok else 'refused the answer'}")
+        return ok
+
+    def _read_field(self, pack, reg, length):
+        check = MapleLeafBeaver.tb_snd_cmd(pack, self.TB_GET_BYTE, bytes([reg >> 8, reg & 0xFF, length >> 8, length & 0xFF]),
+                                           self.device, self.baudrate)
+        return check[1:1 + check[0]].decode("ascii", "replace").replace("\0", "").strip() if check else None
+
+    def set_device_info(self, pack, field, text, verify=True, unlock=None):
         """Write one identification field (Topband BCH), as the vendor tool does:
         DATA = register (2 bytes), length (2 bytes), byte count (1 byte), then the text padded with zeros.
         field: a key of TB_INFO (e.g. "PackSerialNumber"); text: printable ASCII, at most the field length.
-        The field is read back afterwards to check it. Returns True if written (and checked).
-        This writes into the BMS memory: nothing else than the TB_INFO fields can be written.
+        unlock: True = send the write unlock first; False = never; None (default) = only if the BMS
+        does not answer the write. The field is read back afterwards, also when the write got no answer.
+        Returns True if the field holds the new text. Nothing else than the TB_INFO fields can be written.
         """
         n = MapleLeafBeaver.pack_number(pack)
         if n is None:
@@ -847,16 +900,35 @@ class MapleLeafBeaver:
         value = text.encode("ascii").ljust(length, b"\0")
         data = bytes([reg >> 8, reg & 0xFF, length >> 8, length & 0xFF, length]) + value
         log.info(f"set_device_info: pack {n} {field} (register {reg}, {length} bytes) <- {text!r}")
-        payload = MapleLeafBeaver.tb_snd_cmd(n, self.TB_SET_BYTE, data, self.device, self.baudrate)
-        if payload is None:
-            log.error(f"set_device_info: pack {n} did not accept the write of {field}")
-            return False
+
+        def write():
+            return MapleLeafBeaver.tb_snd_cmd(n, self.TB_SET_BYTE, data, self.device, self.baudrate, timeout=1.5)
+
+        if unlock:
+            self.unlock(n)
+            time.sleep(0.2)
+        acked = write() is not None
+        if not acked:
+            got = self._read_field(n, reg, length)
+            if got == text.strip():
+                log.warning(f"set_device_info: no acknowledgement, but pack {n} {field} now reads {got!r}")
+                return True
+            if unlock is None:
+                log.info(f"set_device_info: pack {n} did not answer the write, trying with the write unlock")
+                if self.unlock(n):
+                    time.sleep(0.2)
+                    acked = write() is not None
+            if not acked:
+                got = self._read_field(n, reg, length)
+                if got == text.strip():
+                    log.warning(f"set_device_info: no acknowledgement, but pack {n} {field} now reads {got!r}")
+                    return True
+                log.error(f"set_device_info: pack {n} did not accept the write of {field} (still reads {got!r})")
+                return False
         if not verify:
             return True
         time.sleep(0.2)
-        check = MapleLeafBeaver.tb_snd_cmd(n, self.TB_GET_BYTE, bytes([reg >> 8, reg & 0xFF, length >> 8, length & 0xFF]),
-                                           self.device, self.baudrate)
-        got = check[1:1 + check[0]].decode("ascii", "replace").replace("\0", "").strip() if check else None
+        got = self._read_field(n, reg, length)
         if got != text.strip():
             log.error(f"set_device_info: read back {got!r} instead of {text!r} for pack {n} {field}")
             return False
@@ -1058,6 +1130,7 @@ if __name__ == "__main__":
                         help="write one identification field, e.g. --set-info 1 PackSerialNumber CCW20240605010175"
                              f" (fields: {', '.join(MapleLeafBeaver.TB_INFO)}). Stop any other program using the bus first.")
     parser.add_argument("--yes", action="store_true", help="with --set-info: do not ask for confirmation")
+    parser.add_argument("--unlock", action="store_true", help="with --set-info: send the write unlock first")
     parser.add_argument("--debug", action="store_true", help="log every frame sent and received")
     args = parser.parse_args()
 
@@ -1111,7 +1184,7 @@ if __name__ == "__main__":
         if not args.yes and input("Write it into the BMS? Type yes to confirm: ").strip().lower() != "yes":
             print("Cancelled, nothing written.")
             raise SystemExit(1)
-        ok = p.set_device_info(pk, field, value)
+        ok = p.set_device_info(pk, field, value, unlock=True if args.unlock else None)
         print("Written and checked." if ok else "FAILED: see the log above (run with --debug for the frames).")
         print(f"To restore the previous value: --set-info {pk} {field} '{before[field]}'")
         raise SystemExit(0 if ok else 1)
