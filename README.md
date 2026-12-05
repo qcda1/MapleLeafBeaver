@@ -24,7 +24,7 @@ Shenzhen Topband, speaks **two** protocols on the same RS485 (or CAN) link:
 Topband frame: `EF ADR CMD LEN DATA CHK_H CHK_L 16`, with `CHK = 0x10000 - sum(ADR..DATA)`.
 The response carries a status byte (00 = OK) before its data.
 
-Available functions:
+## Available functions:
 
 Pack number is an int from 0 to 15.
 
@@ -59,23 +59,10 @@ configuration registers are returned as hex bit masks. Only read commands are im
 It scans pack addresses 00 to 0F (or up to `--last`), then prints identification, parameters and live
 values with one column per pack found. `--debug` logs every frame sent and received.
 
-### Logging
-
-The module uses the standard logger `MapleLeafBeaver` and does not configure it: your program does
-(e.g. `logging.basicConfig(...)`). With `%(module)s:%(lineno)d` in the format, each message shows the
-exact line where it was emitted, also when the module is called from another program.
-
-`test_topband.py` checks the frames against traffic captured from the vendor tool (no battery needed).
-
-## MapleLeafBeaver usage and example
-
-As a start, the module can be called as is with a main routine that will print battary data for your battery or all of your multi-battery bank.
-
-The functions return battery data in the form of a Python dict with a timestamp. From there, you can do pretty much what you want to process the data.
-You will need pprint (Pretty Print) module to run the sameple. Just pip install it.
-
 In your program, simply import the module and use its functions to acquire battery data. Function usage is documented in the code.
-Run and look at the sample.py program for a minimal usage example.
+
+Run and look at the sample.py program for a minimal usage example (Uses pprint). Logging level is set to DEBUG to show additional
+information on the transmission protocol.
 
 sample.py
 
@@ -95,7 +82,7 @@ sample.py
 
 #### Example of running MapleLeafBeaver.py as is from the command line and on a battery bank of five packs:
 
-```
+```text
 ~/MapleLeafBeaver $ python MapleLeafBeaver.py
 5 pack(s) found on /dev/ttyUSB2: 0, 1, 2, 3, 4
 
