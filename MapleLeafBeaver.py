@@ -26,6 +26,7 @@ class MapleLeafBeaver:
 
     The supported commands are the following:
     - Function: get_values(pack) get cell values and overall battery values
+    - Function: get_alarms(pack) get cell/temperature states, status, alarms, protections and faults (44H)
     - Function: get_system_parameters(pack) get battery parameters (Pylontech 47H, unreliable on this BMS)
 
     The BMS (made by Shenzhen Topband) also speaks a second, binary protocol used by the
@@ -33,6 +34,8 @@ class MapleLeafBeaver:
     - Function: get_parameters(pack) get the 128 protection/configuration parameters (Topband 83H).
       This is the reliable replacement for get_system_parameters().
     - Function: get_device_info(pack) get serial numbers, manufacturers and manufacture date (Topband BDH)
+    - Function: get_history(pack=0, count=None) get the event history, newest first (Topband 04H/01H/03H).
+      Only pack 0 answers on a multi-pack bus.
 
     Other:
     - Function: scan_packs() list the pack numbers that answer on the bus (0 to 15)
@@ -219,6 +222,141 @@ class MapleLeafBeaver:
         "ManufactureDate": (460, 8),
         "BmsManufacturer": (468, 20),
         "BatteryManufacturer": (488, 20),
+    }
+
+    # ------------------------------------------------------------------
+    # Alarm and status decoding (Pylontech 44H), from the vendor tool BMS_TOOL V3.36
+    # ------------------------------------------------------------------
+    CELL_STATE = {0x00: "normal", 0x01: "under-voltage alarm", 0x02: "over-voltage alarm",
+                  0xF0: "fault", 0xF1: "under-voltage protection", 0xF2: "over-voltage protection"}
+    TEMP_STATE = {0x00: "normal", 0x01: "below lower limit", 0x02: "above upper limit", 0xF0: "fault"}
+
+    # (status byte, bit): (category, text). Categories: state, alarm, protection, fault.
+    # This BMS returns 8 status bytes (0 to 7); bytes 8 to 11 exist on other Topband models.
+    STATUS_BITS = {
+        (0, 0): ("protection", "Cell overvoltage protection"),
+        (0, 1): ("alarm", "Cell undervoltage alarm"),
+        (0, 2): ("protection", "Charge overcurrent protection"),
+        (0, 3): ("alarm", "Cell overvoltage alarm"),
+        (0, 4): ("protection", "Discharge overcurrent 1 protection"),
+        (0, 5): ("protection", "Cell discharge temperature protection"),
+        (0, 6): ("protection", "Cell charge temperature protection"),
+        (0, 7): ("alarm", "Pack undervoltage alarm"),
+        (1, 0): ("state", "Charge current limit on"),
+        (1, 1): ("state", "Charge MOSFET on"),
+        (1, 2): ("state", "Discharge MOSFET on"),
+        (1, 3): ("protection", "Short-circuit protection"),
+        (1, 4): ("protection", "Cell undervoltage protection"),
+        (1, 5): ("protection", "Pack undervoltage protection"),
+        (1, 6): ("protection", "Reverse polarity protection"),
+        (1, 7): ("alarm", "Low SOC alarm"),
+        (2, 1): ("fault", "Charger fault"),
+        (2, 2): ("fault", "Communication module failure"),
+        (2, 3): ("state", "Fully charged"),
+        (2, 4): ("state", "Charger connected"),
+        (2, 5): ("state", "Heater on"),
+        (2, 6): ("state", "Discharging"),
+        (2, 7): ("state", "Charging"),
+        (3, 0): ("protection", "Charge over-temperature protection"),
+        (3, 1): ("alarm", "Charge over-temperature alarm"),
+        (3, 2): ("protection", "Charge under-temperature protection"),
+        (3, 3): ("alarm", "Charge under-temperature alarm"),
+        (3, 4): ("fault", "Battery pack failure"),
+        (3, 5): ("alarm", "Discharge over-temperature alarm"),
+        (3, 6): ("protection", "Discharge under-temperature protection"),
+        (3, 7): ("alarm", "Discharge under-temperature alarm"),
+        (4, 0): ("protection", "Discharge over-temperature protection"),
+        (4, 1): ("alarm", "Fire event alarm"),
+        (4, 2): ("protection", "Short-circuit lockout"),
+        (4, 3): ("protection", "Charge overcurrent lockout"),
+        (4, 4): ("protection", "Discharge overcurrent lockout"),
+        (4, 5): ("protection", "Ambient under-temperature protection"),
+        (4, 6): ("protection", "Ambient over-temperature protection"),
+        (4, 7): ("state", "Full charge calibration enabled"),
+        (5, 0): ("alarm", "Pack overvoltage alarm"),
+        (5, 1): ("alarm", "MOSFET over-temperature alarm"),
+        (5, 2): ("alarm", "Ambient under-temperature alarm"),
+        (5, 3): ("alarm", "Ambient over-temperature alarm"),
+        (5, 4): ("alarm", "Cell under-temperature alarm"),
+        (5, 5): ("alarm", "Cell over-temperature alarm"),
+        (5, 6): ("alarm", "Discharge overcurrent alarm"),
+        (5, 7): ("alarm", "Charge overcurrent alarm"),
+        (6, 0): ("alarm", "Balancing over-temperature alarm"),
+        (6, 1): ("protection", "Balancing over-temperature protection"),
+        (6, 2): ("fault", "Discharge MOSFET failure"),
+        (6, 3): ("fault", "Charge MOSFET failure"),
+        (6, 4): ("fault", "Current sensor failure"),
+        (6, 5): ("fault", "AFE power supply fault"),
+        (6, 6): ("fault", "Temperature sensor failure"),
+        (6, 7): ("fault", "Cell damaged"),
+        (7, 0): ("protection", "Discharge overcurrent 2 protection"),
+        (7, 1): ("state", "Smart intermittent charging"),
+        (7, 2): ("protection", "Pack overvoltage protection"),
+        (7, 3): ("protection", "MOSFET over-temperature protection"),
+        (7, 4): ("alarm", "Discharge MOSFET forced off"),
+        (7, 5): ("alarm", "Charge MOSFET forced off"),
+        (7, 6): ("protection", "Ambient discharge temperature protection"),
+        (7, 7): ("protection", "Ambient charge temperature protection"),
+        (8, 1): ("protection", "Battery under-temperature protection"),
+        (8, 2): ("protection", "Battery over-temperature protection"),
+        (8, 3): ("alarm", "Cell voltage difference alarm"),
+        (8, 5): ("protection", "Cell extreme over-temperature protection"),
+        (8, 7): ("protection", "Low capacity protection"),
+        (9, 0): ("protection", "Cell voltage difference protection"),
+        (9, 4): ("protection", "Anti-theft lock"),
+        (9, 6): ("fault", "Gyroscope fault"),
+        (10, 0): ("state", "Charger match enabled"),
+        (10, 1): ("state", "Anti-spark enabled"),
+        (10, 2): ("state", "Pre-charge MOSFET on"),
+        (10, 3): ("fault", "Pack voltage abnormal"),
+        (10, 4): ("fault", "Supply voltage abnormal"),
+        (10, 5): ("fault", "Discharge MOSFET driver fault"),
+        (10, 6): ("fault", "Charge MOSFET driver fault"),
+        (11, 7): ("alarm", "DTU power off"),
+    }
+
+    # ------------------------------------------------------------------
+    # History (Topband commands 04H, 01H, 03H). Only pack 0 answers on a multi-pack bus.
+    # ------------------------------------------------------------------
+    TB_HIST_VERSION = 0x04  # Data: 1 byte, 1 = keep 9600 baud. Returns the record format version.
+    TB_HIST_COUNT = 0x01  # Returns the number of records (2 bytes)
+    TB_HIST_RECORD = 0x03  # Data: record index (2 bytes). Returns one record.
+
+    HISTORY_EVENT = {
+        0: "Timed record", 1: "Charging started", 2: "Charging ended", 3: "Discharging started",
+        4: "Discharging ended", 5: "Cell overvoltage alarm", 6: "Cell undervoltage alarm",
+        7: "Pack overvoltage alarm", 8: "Pack undervoltage alarm", 9: "Charge current alarm",
+        10: "Discharge current alarm", 11: "Cell over-temperature alarm", 12: "Cell under-temperature alarm",
+        13: "Cell overvoltage alarm recovery", 14: "Cell undervoltage alarm recovery",
+        15: "Pack overvoltage alarm recovery", 16: "Pack undervoltage alarm recovery",
+        17: "Charge current alarm recovery", 18: "Discharge current alarm recovery",
+        19: "Cell over-temperature alarm recovery", 20: "Cell under-temperature alarm recovery",
+        21: "Cell overvoltage protection", 22: "Cell undervoltage protection",
+        23: "Pack overvoltage protection", 24: "Pack undervoltage protection",
+        25: "Charge current protection", 26: "Discharge current protection",
+        27: "Cell temperature protection", 28: "Undefined 28",
+        29: "Cell overvoltage protection recovery", 30: "Cell undervoltage protection recovery",
+        31: "Pack overvoltage protection recovery", 32: "Pack undervoltage protection recovery",
+        33: "Charge current protection recovery", 34: "Discharge current protection recovery",
+        35: "Cell temperature protection recovery", 36: "Undefined 36",
+        37: "Ambient over-temperature alarm", 38: "Ambient under-temperature alarm",
+        39: "MOSFET over-temperature alarm", 40: "Balancing over-temperature alarm",
+        41: "Short-circuit protection", 42: "Reverse polarity protection", 43: "Cell fault alarm",
+        44: "Cell fault alarm recovery", 45: "Ambient over-temperature alarm recovery",
+        46: "Ambient under-temperature alarm recovery", 47: "MOSFET over-temperature alarm recovery",
+        48: "Balancing over-temperature alarm recovery", 49: "AFE power supply fault",
+        50: "Current limiting module fault", 51: "Charge MOSFET fault", 52: "Discharge MOSFET fault",
+        53: "Ambient temperature protection", 54: "Smart intermittent charging started",
+        55: "MOSFET over-temperature protection", 56: "Balancing over-temperature protection",
+        57: "NTC fault", 58: "NTC fault recovery", 59: "Heater started", 60: "Heater stopped",
+        61: "Ambient temperature protection recovery", 62: "Smart intermittent charging stopped",
+        63: "MOSFET over-temperature protection recovery",
+        64: "Balancing over-temperature protection recovery", 65: "Charger fault", 66: "LCD fault",
+        67: "System fault", 68: "Low capacity alarm", 69: "Low capacity alarm recovery",
+        70: "Short-circuit protection recovery", 71: "Reverse polarity protection recovery",
+        72: "Current sensor fault", 73: "Current sensor fault recovery", 74: "AFE power supply fault recovery",
+        75: "AC overvoltage fault", 76: "AC overvoltage fault recovery", 77: "Current limiting module on",
+        78: "Current limiting module off", 79: "BMS status record",
     }
 
     def __init__(self, device="/dev/ttyUSB2", baudrate=9600):
@@ -640,6 +778,162 @@ class MapleLeafBeaver:
         log.debug(f"get_device_info pack {pack}: {sum(v is not None for v in BD.values()) - 2}/{len(self.TB_INFO)} fields")
         return BD
 
+    # ------------------------------------------------------------------
+    # Alarms and status (Pylontech 44H)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def decoder44(dtm, words):
+        """Decode frame for command 44H: Get alarm info.
+        INFO layout: pack, number of cells, one state byte per cell, number of temperatures,
+        one state byte per temperature, 2 state bytes, number of status bytes, status bytes."""
+        try:
+            if words is None:
+                return None
+            info = bytes.fromhex(words[13:-5].decode())
+            BD = {}
+            BD["dtm"] = dtm
+            BD["NPack"] = info[0]
+            i = 1
+            nbcell = info[i]; i += 1
+            BD["NbCell"] = nbcell
+            for c in range(nbcell):
+                v = info[i]; i += 1
+                BD["CellState" + str(c + 1)] = MapleLeafBeaver.CELL_STATE.get(v, f"0x{v:02X}")
+            nbt = info[i]; i += 1
+            BD["NbT"] = nbt
+            for t in range(nbt):
+                v = info[i]; i += 1
+                BD["TempState" + str(t + 1)] = MapleLeafBeaver.TEMP_STATE.get(v, f"0x{v:02X}")
+            # Two state bytes (Pylontech: charge current and pack voltage), kept raw
+            BD["State1Raw"] = info[i]
+            BD["State2Raw"] = info[i + 1]
+            i += 2
+            nbs = info[i]; i += 1
+            status = info[i:i + nbs]
+            BD["StatusRaw"] = status.hex(" ").upper()
+            for cat, key in (("state", "Status"), ("alarm", "Alarms"), ("protection", "Protections"), ("fault", "Faults")):
+                BD[key] = [text for (byte, bit), (c, text) in MapleLeafBeaver.STATUS_BITS.items()
+                           if c == cat and byte < len(status) and status[byte] & (1 << bit)]
+        except Exception as ex:
+            log.error(f"Exception in decoder44: {ex}")
+            log.error(f"words: {words}")
+            BD = None
+        return BD
+
+    def get_alarms(self, pack):
+        """Get alarm info (44H): state of each cell and temperature sensor, then the BMS status
+        decoded in four lists: Status (MOSFETs, charging, heater...), Alarms, Protections and Faults.
+        pack: pack number, int from 0 to 15.
+        Returns a dict with timestamp added as first keyed item.
+        """
+        n = MapleLeafBeaver.pack_number(pack)
+        if n is None:
+            return {"Error-": f"Wrong pack number {pack!r}... Should be an int from 0 to {MapleLeafBeaver.NBPACK}."}
+        pack = n
+        dtm = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+        # As the vendor tool does, the INFO byte carries the pack number
+        command = self.VER + f"{pack:02X}" + self.CID1 + "44" + self.LENGTH + f"{pack:02X}"
+        response_line = MapleLeafBeaver.snd_cmd(command, self.device, self.baudrate)
+        Dict = self.decoder44(dtm, response_line)
+        log.debug(f"get_alarms pack {pack}: {'OK' if Dict else 'failed'}")
+        return Dict
+
+    # ------------------------------------------------------------------
+    # History (Topband 04H, 01H, 03H)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def decode_history_record(rec):
+        """Decode one history record, format version 01 (payload of command 03H)."""
+        def bcd(b):
+            return f"{b:02X}"
+        r = {}
+        r["Record"] = rec[0] * 256 + rec[1]
+        t = rec[2:8]
+        try:
+            ts = time.strptime("20" + "".join(bcd(b) for b in t), "%Y%m%d%H%M%S")
+            r["Time"] = time.strftime("%Y-%m-%d %H:%M:%S", ts)
+        except ValueError:
+            r["Time"] = None  # Record without a valid date (the vendor tool shows 2019-10-01)
+        code = rec[8]
+        r["EventCode"] = code
+        r["Event"] = MapleLeafBeaver.HISTORY_EVENT.get(code, f"Unknown event {code}")
+        r["Current"] = int.from_bytes(rec[9:11], "big", signed=True) / 100
+        r["PackVolt"] = (rec[11] * 256 + rec[12]) / 100
+        r["RemCap"] = (rec[13] * 256 + rec[14]) / 100
+        r["StatusRaw"] = rec[15:23].hex(" ").upper()
+        for j, b in enumerate(rec[23:31]):
+            # Signed °C; like the vendor tool, values below -53 are read as unsigned
+            v = b - 256 if b > 127 else b
+            r["T" + str(j + 1)] = b if v < -53 else v
+        cells = []
+        fcc = 0
+        k = 31
+        for c in range(16):
+            hi, lo = rec[k], rec[k + 1]
+            k += 2
+            if c < 8:
+                # The 2 upper bits of the first 8 cells carry the full capacity, base 4
+                fcc = fcc * 4 + ((hi & 0xC0) >> 6)
+                cells.append((hi & 0x0F) * 256 + lo)
+            else:
+                cells.append(hi * 256 + lo)
+        r["TotCap"] = fcc / 100
+        r["SOC"] = min(100, int(r["RemCap"] * 100 / r["TotCap"])) if r["TotCap"] else None
+        for c, mv in enumerate(cells):
+            r["VCell" + str(c + 1)] = mv
+        r["VCellMax"] = max(cells)
+        r["VCellMin"] = min(cells)
+        r["VCellDiff"] = max(cells) - min(cells)
+        return r
+
+    def get_history(self, pack=0, count=None):
+        """Get the history records (events and timed records) stored in the BMS, newest first.
+        Only pack 0 answers these commands on a multi-pack bus: it is its own history,
+        not the history of the whole bank.
+        count: maximum number of records to read (default: all). At 9600 baud, each record
+        takes about 0.35 s.
+        Returns a list of dicts, or None if the pack does not answer.
+        """
+        n = MapleLeafBeaver.pack_number(pack)
+        if n is None:
+            log.error(f"Wrong pack number {pack!r}... Should be an int from 0 to {MapleLeafBeaver.NBPACK}.")
+            return None
+        pack = n
+        payload = MapleLeafBeaver.tb_snd_cmd(pack, self.TB_HIST_VERSION, bytes([1]), self.device, self.baudrate)
+        if payload is None:
+            log.error(f"Pack {pack}: no history (only pack 0 answers on a multi-pack bus)")
+            return None
+        version = f"{payload[0]:02X}"
+        if version != "01":
+            log.error(f"Pack {pack}: history format {version} not supported (only 01)")
+            return None
+        payload = MapleLeafBeaver.tb_snd_cmd(pack, self.TB_HIST_COUNT, b"", self.device, self.baudrate)
+        if payload is None or len(payload) < 2:
+            log.error(f"Pack {pack}: cannot read the number of history records")
+            return None
+        total = payload[0] * 256 + payload[1]
+        nb = total if count is None else min(count, total)
+        log.info(f"get_history pack {pack}: {total} records, reading {nb}")
+        records = []
+        t0 = time.monotonic()
+        for index in range(total, total - nb, -1):  # the vendor tool reads from the newest
+            payload = MapleLeafBeaver.tb_snd_cmd(pack, self.TB_HIST_RECORD, bytes([index >> 8, index & 0xFF]),
+                                                 self.device, self.baudrate)
+            if payload is None or len(payload) < 63:
+                log.warning(f"Pack {pack}: history record {index} could not be read")
+                continue
+            try:
+                rec = MapleLeafBeaver.decode_history_record(payload)
+            except Exception as ex:
+                log.error(f"Pack {pack}: cannot decode history record {index}: {ex} ({payload.hex(' ')})")
+                continue
+            rec["Index"] = index
+            records.append(rec)
+        log.debug(f"get_history pack {pack}: {len(records)}/{nb} records in {time.monotonic() - t0:.1f} s")
+        return records
+
     def scan_packs(self, first=0, last=None):
         """Find the packs present on the bus by sending the Pylontech 42H command to
         every address from first to last (default: 0 to NBPACK).
@@ -659,7 +953,7 @@ if __name__ == "__main__":
     """Demo: find the packs on the bus, then print for each pack the identification,
     the parameters (Topband protocol) and the live values (Pylontech 42H), one column per pack.
 
-    Usage: python MapleLeafBeaver.py [--device /dev/ttyUSB0] [--debug] [--last 15]
+    Usage: python MapleLeafBeaver.py [--device /dev/ttyUSB0] [--debug] [--last 15] [--history N]
     Without --device, the USB-RS485 adapter is found by its iProduct name "USB2.0-Serial"
     (see: lsusb -v | grep iProduct).
     """
@@ -671,6 +965,7 @@ if __name__ == "__main__":
     parser.add_argument("--device", help="serial device, e.g. /dev/ttyUSB0")
     parser.add_argument("--baudrate", type=int, default=9600)
     parser.add_argument("--last", type=int, default=MapleLeafBeaver.NBPACK, help="highest pack address to scan")
+    parser.add_argument("--history", type=int, default=0, metavar="N", help="also print the last N history records of pack 0")
     parser.add_argument("--debug", action="store_true", help="log every frame sent and received")
     args = parser.parse_args()
 
@@ -727,3 +1022,31 @@ if __name__ == "__main__":
 
     # Live values (Pylontech 42H)
     print_table([p.get_values(a) for a in packs], key_width=10, col_width=21)
+
+    # Status and alarms (Pylontech 44H): one line per pack
+    print("\nStatus and alarms")
+    print("=" * 17)
+    for a in packs:
+        d = p.get_alarms(a)
+        if not d or "Error-" in d:
+            print(f"P{a}: no answer")
+            continue
+        bad_cells = [f"{k[9:]}:{v}" for k, v in d.items() if k.startswith("CellState") and v != "normal"]
+        bad_temps = [f"{k[9:]}:{v}" for k, v in d.items() if k.startswith("TempState") and v != "normal"]
+        print(f"P{a}: status: {', '.join(d['Status']) or '-'}")
+        for key in ("Alarms", "Protections", "Faults"):
+            print(f"     {key.lower()}: {', '.join(d[key]) or 'none'}")
+        print(f"     cells: {', '.join(bad_cells) or 'all normal'}; temperatures: {', '.join(bad_temps) or 'all normal'}")
+
+    # History of pack 0 (Topband), optional because it is slow
+    if args.history > 0:
+        if 0 not in packs:
+            print("\nNo history: pack 0 not found")
+        else:
+            records = p.get_history(0, args.history) or []
+            print(f"\nHistory of pack 0 (last {len(records)} records)")
+            print(f"{'Time':<20} {'Event':<42} {'Volt':>6} {'Amp':>7} {'Ah':>6} {'SOC':>4} {'Max':>5} {'Min':>5} {'Diff':>5}")
+            print("=" * 107)
+            for r in records:
+                print(f"{str(r['Time']):<20} {r['Event']:<42} {r['PackVolt']:>6.2f} {r['Current']:>7.2f} "
+                      f"{r['RemCap']:>6.2f} {str(r['SOC']):>4} {r['VCellMax']:>5} {r['VCellMin']:>5} {r['VCellDiff']:>5}")

@@ -60,4 +60,22 @@ assert M.pack_number(4)==4 and M.pack_number("0F")==15 and M.pack_number(16) is 
 assert M.pack_number("4") is None and M.pack_number(True) is None and M.pack_number(None) is None
 assert p.get_device_info("01")["NPack"]==1 and "Error-" in p.get_parameters(16)
 print("pack numbers: OK")
+
+# 6) Alarms (44H), real frame from pack 1 (2026-12-04): CHG and DSG MOSFET on, discharging
+w=b"~21014600204A01100000000000000000000000000000000007000000000000000000080006400000000000EFA0\r"
+a=M.decoder44("x",w)
+assert a["NPack"]==1 and a["NbCell"]==16 and a["NbT"]==7 and a["CellState16"]=="normal"
+assert a["Status"]==["Charge MOSFET on","Discharge MOSFET on","Discharging"] and a["Alarms"]==[] and a["Faults"]==[]
+print("alarms 44H: OK")
+
+# 7) History record (format 01), real frame from pack 0 (2026-12-04), first line of the vendor tool screen
+fr=H("EF 00 03 81 00 00 7E 26 10 19 13 24 29 1F FF C2 16 38 27 10 00 04 48 00 00 00 00 00 12 12 13 13 2B 1E 15 2B "
+     "0D E6 8D E3 4D E5 CD E5 0D E3 4D E6 0D E3 0D E4 0D E5 0D EB 0D EB 0D EB 0D EB 0D CE 0D EB 0D EC" + " 00"*65)
+fr=fr[:-0] if False else fr
+body=fr[:4+fr[3]]; c=M.tb_checksum(body); fr=body+bytes([c>>8,c&255,0x16])
+r=M.decode_history_record(M.tb_decode(fr,0,3))
+assert r["Time"]=="2026-10-19 13:24:29" and r["Event"]=="Pack overvoltage protection recovery"
+assert (r["PackVolt"],r["Current"],r["RemCap"],r["TotCap"],r["SOC"])==(56.88,-0.62,100.0,100.0,100)
+assert (r["VCellMax"],r["VCellMin"],r["VCellDiff"])==(3564,3534,30)
+print("history record: OK")
 print("ALL TESTS PASSED")
