@@ -34,6 +34,7 @@ class MapleLeafBeaver:
     - Function: get_parameters(pack) get the 128 protection/configuration parameters (Topband 83H).
       This is the reliable replacement for get_system_parameters().
     - Function: get_device_info(pack) get serial numbers, manufacturers and manufacture date (Topband BDH)
+    - Function: set_device_info(pack, field, text) write one identification field (Topband BCH), checked by reading it back
     - Function: get_history(pack=0, count=None) get the event history, newest first (Topband 04H/01H/03H).
       Only pack 0 answers on a multi-pack bus.
 
@@ -77,6 +78,7 @@ class MapleLeafBeaver:
     TB_EOI = 0x16  # End of frame
     TB_GET_PARAM = 0x83  # Read 16 bit parameter registers
     TB_GET_BYTE = 0xBD  # Read byte (ASCII) areas
+    TB_SET_BYTE = 0xBC  # Write byte (ASCII) areas: only used by set_device_info()
 
     # Parameter registers read with TB_GET_PARAM.
     # register: (key, unit, decoding)
@@ -823,6 +825,44 @@ class MapleLeafBeaver:
         log.debug(f"get_device_info pack {pack}: {sum(v is not None for v in BD.values()) - 2}/{len(self.TB_INFO)} fields")
         return BD
 
+    def set_device_info(self, pack, field, text, verify=True):
+        """Write one identification field (Topband BCH), as the vendor tool does:
+        DATA = register (2 bytes), length (2 bytes), byte count (1 byte), then the text padded with zeros.
+        field: a key of TB_INFO (e.g. "PackSerialNumber"); text: printable ASCII, at most the field length.
+        The field is read back afterwards to check it. Returns True if written (and checked).
+        This writes into the BMS memory: nothing else than the TB_INFO fields can be written.
+        """
+        n = MapleLeafBeaver.pack_number(pack)
+        if n is None:
+            log.error(f"set_device_info: wrong pack number {pack!r}")
+            return False
+        if field not in self.TB_INFO:
+            log.error(f"set_device_info: unknown field {field!r}, expected one of {list(self.TB_INFO)}")
+            return False
+        reg, length = self.TB_INFO[field]
+        if not isinstance(text, str) or not text or len(text) > length or \
+                any(not (32 <= ord(ch) < 127) for ch in text):
+            log.error(f"set_device_info: {field} must be 1 to {length} printable ASCII characters, got {text!r}")
+            return False
+        value = text.encode("ascii").ljust(length, b"\0")
+        data = bytes([reg >> 8, reg & 0xFF, length >> 8, length & 0xFF, length]) + value
+        log.info(f"set_device_info: pack {n} {field} (register {reg}, {length} bytes) <- {text!r}")
+        payload = MapleLeafBeaver.tb_snd_cmd(n, self.TB_SET_BYTE, data, self.device, self.baudrate)
+        if payload is None:
+            log.error(f"set_device_info: pack {n} did not accept the write of {field}")
+            return False
+        if not verify:
+            return True
+        time.sleep(0.2)
+        check = MapleLeafBeaver.tb_snd_cmd(n, self.TB_GET_BYTE, bytes([reg >> 8, reg & 0xFF, length >> 8, length & 0xFF]),
+                                           self.device, self.baudrate)
+        got = check[1:1 + check[0]].decode("ascii", "replace").replace("\0", "").strip() if check else None
+        if got != text.strip():
+            log.error(f"set_device_info: read back {got!r} instead of {text!r} for pack {n} {field}")
+            return False
+        log.info(f"set_device_info: pack {n} {field} = {got!r} (checked)")
+        return True
+
     # ------------------------------------------------------------------
     # Alarms and status (Pylontech 44H)
     # ------------------------------------------------------------------
@@ -1014,6 +1054,10 @@ if __name__ == "__main__":
     parser.add_argument("--history-pack", type=int, default=0, metavar="P",
                         help="pack whose history is read (default 0). On a multi-pack bus only pack 0 answers;"
                              " to try another pack, connect the cable to that pack alone")
+    parser.add_argument("--set-info", nargs=3, metavar=("PACK", "FIELD", "VALUE"),
+                        help="write one identification field, e.g. --set-info 1 PackSerialNumber CCW20240605010175"
+                             f" (fields: {', '.join(MapleLeafBeaver.TB_INFO)}). Stop any other program using the bus first.")
+    parser.add_argument("--yes", action="store_true", help="with --set-info: do not ask for confirmation")
     parser.add_argument("--debug", action="store_true", help="log every frame sent and received")
     args = parser.parse_args()
 
@@ -1055,6 +1099,22 @@ if __name__ == "__main__":
 
     device = args.device or get_USB_device("USB2.0-Serial")
     p = MapleLeafBeaver(device, args.baudrate)
+
+    # Write one identification field, then stop
+    if args.set_info:
+        pk, field, value = int(args.set_info[0]), args.set_info[1], args.set_info[2]
+        before = p.get_device_info(pk)
+        if "Error-" in before or field not in before:
+            print(f"Cannot write: {before.get('Error-', f'unknown field {field}')}")
+            raise SystemExit(1)
+        print(f"Pack {pk} {field}: {before[field]!r} -> {value!r}")
+        if not args.yes and input("Write it into the BMS? Type yes to confirm: ").strip().lower() != "yes":
+            print("Cancelled, nothing written.")
+            raise SystemExit(1)
+        ok = p.set_device_info(pk, field, value)
+        print("Written and checked." if ok else "FAILED: see the log above (run with --debug for the frames).")
+        print(f"To restore the previous value: --set-info {pk} {field} '{before[field]}'")
+        raise SystemExit(0 if ok else 1)
 
     packs = p.scan_packs(0, args.last)
     print(f"{len(packs)} pack(s) found on {device}: {', '.join(map(str, packs)) if packs else 'none'}")

@@ -120,4 +120,32 @@ PyBus.seq = [py("04"), py("00")]
 assert M.snd_cmd("21004642E00200", "fake", 9600) is None and len(PyBus.seq) == 1
 serial.serial_for_url = Fake
 print("corrupted frames: OK")
+
+# 10) Writing an identification field (Topband BCH), with read-back check
+class Mem(Fake):
+    store = {}
+    frames = []
+    def write(s, f):
+        f = bytes(f); Mem.frames.append(f)
+        adr, cmd = f[1], f[2]
+        if cmd == 0xBC:
+            reg, n = f[4] * 256 + f[5], f[8]
+            Mem.store[(adr, reg)] = f[9:9 + n]
+            data = bytes([0])
+        elif cmd == 0xBD:
+            reg, n = f[4] * 256 + f[5], f[6] * 256 + f[7]
+            data = bytes([0, n]) + Mem.store.get((adr, reg), b"510189420183".ljust(n, b"\0"))[:n]
+        else:
+            Fake.write(s, f); return
+        fr = bytes([0xEF, adr, cmd, len(data)]) + data; c = M.tb_checksum(fr); s.buf = fr + bytes([c >> 8, c & 255, 0x16])
+serial.serial_for_url = Mem
+assert p.set_device_info(1, "PackSerialNumber", "CCW20240605010175")
+w = Mem.frames[0]
+assert w[:9] == H("EF 01 BC 25 01 12 00 20 20") and w[9:26] == b"CCW20240605010175" and w[26:41] == bytes(15) and len(w) == 44
+assert p.get_device_info(1)["PackSerialNumber"] == "CCW20240605010175"
+assert not p.set_device_info(1, "Bogus", "x") and not p.set_device_info(1, "PackSerialNumber", "x" * 33)
+assert not p.set_device_info(1, "ManufactureDate", "2024-07-02") and not p.set_device_info(1, "PackSerialNumber", "é")
+assert not p.set_device_info(16, "PackSerialNumber", "A")
+serial.serial_for_url = Fake
+print("set_device_info: OK")
 print("ALL TESTS PASSED")
