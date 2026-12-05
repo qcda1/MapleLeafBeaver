@@ -998,7 +998,7 @@ if __name__ == "__main__":
     """Demo: find the packs on the bus, then print for each pack the identification,
     the parameters (Topband protocol) and the live values (Pylontech 42H), one column per pack.
 
-    Usage: python MapleLeafBeaver.py [--device /dev/ttyUSB0] [--debug] [--last 15] [--history N]
+    Usage: python MapleLeafBeaver.py [--device /dev/ttyUSB0] [--debug] [--last 15] [--history N] [--history-pack P]
     Without --device, the USB-RS485 adapter is found by its iProduct name "USB2.0-Serial"
     (see: lsusb -v | grep iProduct).
     """
@@ -1010,7 +1010,10 @@ if __name__ == "__main__":
     parser.add_argument("--device", help="serial device, e.g. /dev/ttyUSB0")
     parser.add_argument("--baudrate", type=int, default=9600)
     parser.add_argument("--last", type=int, default=MapleLeafBeaver.NBPACK, help="highest pack address to scan")
-    parser.add_argument("--history", type=int, default=0, metavar="N", help="also print the last N history records of pack 0")
+    parser.add_argument("--history", type=int, default=0, metavar="N", help="also print the last N history records")
+    parser.add_argument("--history-pack", type=int, default=0, metavar="P",
+                        help="pack whose history is read (default 0). On a multi-pack bus only pack 0 answers;"
+                             " to try another pack, connect the cable to that pack alone")
     parser.add_argument("--debug", action="store_true", help="log every frame sent and received")
     args = parser.parse_args()
 
@@ -1083,13 +1086,17 @@ if __name__ == "__main__":
             print(f"     {key.lower()}: {', '.join(d[key]) or 'none'}")
         print(f"     cells: {', '.join(bad_cells) or 'all normal'}; temperatures: {', '.join(bad_temps) or 'all normal'}")
 
-    # History of pack 0 (Topband), optional because it is slow
+    # History (Topband), optional because it is slow
     if args.history > 0:
-        if 0 not in packs:
-            print("\nNo history: pack 0 not found")
+        hp = args.history_pack
+        if hp not in packs:
+            print(f"\nNo history: pack {hp} not found on the bus")
         else:
-            records = p.get_history(0, args.history) or []
-            print(f"\nHistory of pack 0 (last {len(records)} records)")
+            records = p.get_history(hp, args.history)
+            if records is None:
+                print(f"\nPack {hp} does not answer history requests")
+                records = []
+            print(f"\nHistory of pack {hp} (last {len(records)} records)")
             print(f"{'Time':<20} {'Event':<42} {'Volt':>6} {'Amp':>7} {'Ah':>6} {'SOC':>4} {'Max':>5} {'Min':>5} {'Diff':>5}")
             print("=" * 107)
             for r in records:
