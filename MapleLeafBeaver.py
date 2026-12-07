@@ -1109,7 +1109,7 @@ class MapleLeafBeaver:
         return found
 
 
-if __name__ == "__main__":
+def main():
     """Demo: find the packs on the bus, then print for each pack the identification,
     the parameters (Topband protocol) and the live values (Pylontech 42H), one column per pack.
 
@@ -1241,3 +1241,7 @@ if __name__ == "__main__":
             for r in records:
                 print(f"{str(r['Time']):<20} {r['Event']:<42} {r['PackVolt']:>6.2f} {r['Current']:>7.2f} "
                       f"{r['RemCap']:>6.2f} {str(r['SOC']):>4} {r['VCellMax']:>5} {r['VCellMin']:>5} {r['VCellDiff']:>5}")
+
+
+if __name__ == "__main__":
+    main()
