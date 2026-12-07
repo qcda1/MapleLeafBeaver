@@ -11,6 +11,17 @@ The communication protocol used at the network layer is RS485. This module was d
 <img width="150" alt="WaveShare1" src="https://github.com/user-attachments/assets/07b59fe4-521b-4cc6-9f26-51c1745c5972" />
 
 
+## Installation
+
+As a package (gives the `MapleLeafBeaver` module and the `mapleleafbeaver` command):
+
+```
+pip install "MapleLeafBeaver @ git+https://github.com/qcda1/MapleLeafBeaver@v2.0.0"
+mapleleafbeaver --help          # same as: python -m MapleLeafBeaver --help
+```
+
+Or copy `MapleLeafBeaver.py` next to your program (only `pyserial` is needed).
+
 ## BMS protocol
 With the use of the battery monitoring software provided by Maple Leaf and Wireshark USB communication sniffer program, I was able to determine that the BMS uses a subset of Pylontech RS485 protocol to expose operating data to an external program. This is valid for a certain amount of the available information. 
 
